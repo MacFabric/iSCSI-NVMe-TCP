@@ -272,6 +272,76 @@ release, and it must never be installed anywhere — macOS behaves differently
 around notarization, so an unnotarized build predicts nothing about the shipping
 one.
 
+## Test builds on this Mac
+
+A build for a test VM, not a release, with no push and no workflow run:
+
+```sh
+scripts/test-build.sh 59.1             # HEAD, as build 59.1
+scripts/test-build.sh 59.2 <commit>    # another commit
+```
+
+The result is `build/test-builds/iSCSI-Initiator-<version>-<build>.zip`, the
+app signed for Developer ID, notarized and stapled. It comes from
+`scripts/release.sh --app-only`, so every check a release makes on the app is
+made here too. It stops before the DMG, the DMG's notarization and the Sparkle
+signature, which leaves one notary round trip.
+
+Only committed work is built, and only a commit whose `release.sh` has
+`--app-only`; for anything older, use the workflow's dry run.
+
+**Build numbers.** A test build of a commit at build N is N.1, N.2, and so on.
+The script refuses any other number, and refuses one whose zip it already made.
+A test build numbered like a release can pass for that release, on a VM and to
+Sparkle.
+
+**What it needs, once.** What `release.sh` needs on a Mac: Xcode 27.2, the
+Developer ID Application and Apple Development identities for team 4A27X5PJP3
+in the login keychain, and notary credentials in a keychain profile. No Apple ID
+in Xcode: the archive and the export sign from the provisioning profiles already
+installed (as CI's do, from `packaging/profiles/`).
+
+```sh
+xcrun notarytool store-credentials iSCSINotary \
+    --key <path>/AuthKey_XXXXXXXX.p8 --key-id XXXXXXXX --issuer <issuer-uuid>
+```
+
+**Where it builds.** In a clone of its own under
+`~/Library/Caches/iSCSI-NVMe-TCP-test-builds/`, named `iSCSI-NVMe-TCP` for
+xcodegen's sake (CLAUDE.md). There the build number goes into `project.yml`,
+the project is regenerated with the pinned xcodegen, and the result is
+committed so `release.sh`'s drift gate still means something. That clone
+cannot push.
+
+**Why it runs in a sandbox.** `xcodebuild archive` registers the app it builds
+with LaunchServices (measured on a dummy app, 2026-11-23), and nothing turns
+that off: Swift Build plans the step for every macOS app, with `lsregister` at
+a fixed path. On a Mac with an installed copy, a registered build is a second
+claimant to the FSKit module. `mount -F` stops resolving the module's name,
+and on 26.x and 27.2 a new registration of the module can drop its FSKit
+enabled entry. So `release.sh` runs under `sandbox-exec` with LaunchServices'
+`com.apple.lsd.modifydb` denied. xcodebuild still runs its
+`RegisterWithLaunchServices` step, which then registers nothing, silently: on
+the first run (2026-11-23) the module's only pluginkit record was the installed
+copy's before and after, same UUID and timestamp.
+
+Two things follow from the sandbox. macOS will not nest them, so two of Xcode's
+own are turned off for the archive, by `release.sh` and only when
+`RELEASE_SH_IN_SANDBOX=1`: the one around package manifests
+(`-IDEPackageSupportDisableManifestSandbox=YES`; the environment variable
+`XBS_DISABLE_SANDBOXED_BUILDS` was tried and does nothing), and
+`swift-plugin-server`'s around macros (`SWIFTC_DISABLE_SANDBOX=YES`). Without
+the second, every `@State` fails to expand, because SwiftUI's is a macro in the
+27 SDK. Neither changes what is built. And there is no DMG: mounting one gets
+the app inside registered by the system, outside the build's process tree,
+where the sandbox cannot reach.
+
+Afterwards the script lists every registered copy of the app and its module,
+and unregisters any in its clone or in DerivedData.
+
+**Installing it.** The zip replaces the DMG in the VM install: `ditto -x -k`
+it into `/Applications` instead of mounting an image and copying.
+
 ## When it goes wrong
 
 The steps are ordered so that a failure leaves the *quiet* kind of damage.
