@@ -320,6 +320,28 @@ step 8, if the disk has already gone when detach starts, detach blocks in the
 kernel until the thaw instead (seen on 53.5 and 53.7), which the bounded child
 process timeout cannot help with. Simulator only, not yet a NAS.
 
+## Settings window (0.11.0, 2026-11-23)
+
+On VM 26 (26.7.3). Settings… is in the app menu (⌘,) and in the menu bar's
+drop-down, which is the way in once the Dock icon is off. What the eye has to
+judge is marked so; the rest was read with `lsappinfo`, `defaults` and the
+`me.herko.iSCSIInitiator.docktile` log.
+
+| Check | Expected | Result |
+|---|---|---|
+| Launch with `ShowsDockIcon` false, then unset | `ApplicationType` UIElement, then Foreground | pass, 59.1 |
+| Show in Dock off and on, Settings open; Settings… from the menu bar with the icon off | icon goes and comes back, the window stays in front | pass by eye (the user), 59.1 |
+| The Dock's plug-in host restarted with `FlatDockIcon` unset, then false | "drew the flat tile", then "drew the standard tile" | pass, 59.2 |
+| `DockTileStyleChanged` posted with `flat` false, then true | the loaded plug-in redraws each time, without a reload | pass, 59.2 |
+| Edge-to-edge off and on, app running and with the tile kept in the Dock after quitting | the squircled icon, then the flat one, in both cases | by eye, open |
+
+An install does not reload the tile plug-in: the Dock's plug-in host
+(`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped
+until it restarts, at the next login or after a crash. That host ignores
+SIGTERM. `kill -KILL` brings a new one up within a second with the installed
+plug-in, and the Dock itself keeps running. The plug-in loads at all only while
+its background item (type "dock tile" in `sfltool dumpbtm`) is allowed.
+
 ## Fuzzing
 
 Now in each engine's repository: iSCSIKit's `scripts/fuzz.sh` builds
