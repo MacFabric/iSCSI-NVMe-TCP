@@ -157,6 +157,11 @@ generated `appcast.xml`: a feed that names a file before the file exists is a
 failed download for everyone who checks in between. `docs/releasing.md` covers
 the eight repository secrets.
 
+For a test VM, `scripts/test-build.sh <N.k> [<commit>]` builds and notarizes
+on this Mac: `release.sh --app-only` in a private clone, in a sandbox that keeps
+the build from registering a second copy of the FSKit module here. It needs the
+`iSCSINotary` notary profile; `docs/releasing.md` has the rest.
+
 `scripts/release.sh --skip-notarize` exists for iterating on that script and
 nothing else. Its output must never be installed anywhere — macOS behaves
 differently around notarization, so an unnotarized build does not predict the
