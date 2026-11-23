@@ -15,17 +15,27 @@ import iSCSIKit
 struct SessionsView: View {
     @ObservedObject var model: AppModel
     @State private var selected: SessionInfo.ID?
+    @AppStorage(TrafficChartSettings.showsKey) private var showsTrafficChart = true
 
     var body: some View {
-        Group {
-            if model.sessions.isEmpty {
-                ContentUnavailableView(String(localized: "No Active Sessions"), systemImage: "bolt.horizontal",
-                                       description: Text(String(localized: "Attach a target to open a session.")))
-            } else {
-                List(model.sessions, selection: $selected) { session in
-                    SessionSummary(session: session)
-                        .tag(session.id)
+        VStack(spacing: 0) {
+            Group {
+                if model.sessions.isEmpty {
+                    ContentUnavailableView(String(localized: "No Active Sessions"), systemImage: "bolt.horizontal",
+                                           description: Text(String(localized: "Attach a target to open a session.")))
+                } else {
+                    List(model.sessions, selection: $selected) { session in
+                        SessionSummary(session: session)
+                            .tag(session.id)
+                    }
                 }
+            }
+            .frame(maxHeight: .infinity)
+            // At the bottom, as in Activity Monitor, and there with no
+            // session too: traffic from a detach a minute ago still counts.
+            if showsTrafficChart {
+                Divider()
+                TrafficPanel(monitor: model.traffic)
             }
         }
         .navigationTitle(String(localized: "Sessions"))

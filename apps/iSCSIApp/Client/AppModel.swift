@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     let setup = SetupCoordinator()
     let attachments = AttachmentManager()
     let updates = UpdateController()
+    /// The Sessions screen's traffic chart, sampling while Settings has it on.
+    let traffic = TrafficMonitor()
 
     private var cancellables: Set<AnyCancellable> = []
 

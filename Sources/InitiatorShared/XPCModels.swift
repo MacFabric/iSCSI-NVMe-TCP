@@ -36,10 +36,14 @@ public struct DaemonInfo: Codable, Sendable, Equatable {
     /// starts. Optional so an app and an older daemon still decode each
     /// other; nil for a daemon not inside an .app (a loose `swift run`).
     public var bundlePath: String?
+    /// What the initiator has sent and received since this daemon started,
+    /// which `pid` identifies. Optional so an app and an older daemon still
+    /// decode each other; nil from a daemon that does not count.
+    public var traffic: TrafficTotals?
 
     public init(version: String, build: String, pid: Int32, authorizationRelaxed: Bool,
                 hostNQN: String? = nil, initiatorName: String? = nil,
-                bundlePath: String? = nil) {
+                bundlePath: String? = nil, traffic: TrafficTotals? = nil) {
         self.version = version
         self.build = build
         self.pid = pid
@@ -47,6 +51,20 @@ public struct DaemonInfo: Codable, Sendable, Equatable {
         self.hostNQN = hostNQN
         self.initiatorName = initiatorName
         self.bundlePath = bundlePath
+        self.traffic = traffic
+    }
+}
+
+/// Bytes the initiator has sent and received over TCP, counted at the
+/// daemon's transports: every PDU of every session, discovery and redirect.
+/// Both only grow, until the daemon restarts.
+public struct TrafficTotals: Codable, Sendable, Equatable {
+    public var bytesSent: UInt64
+    public var bytesReceived: UInt64
+
+    public init(bytesSent: UInt64, bytesReceived: UInt64) {
+        self.bytesSent = bytesSent
+        self.bytesReceived = bytesReceived
     }
 }
 

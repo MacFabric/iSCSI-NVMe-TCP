@@ -4,7 +4,9 @@
 //  the menu bar's drop-down. That second way in matters once the Dock icon is
 //  off, because the app menu is then only there while a window is in front.
 //
-//  One tab per area, in the toolbar, as in the system's own apps.
+//  One tab per area, in the toolbar, as in the system's own apps. The traffic
+//  chart's two settings take effect through `TrafficMonitor`, which watches
+//  them: nothing here has to call it.
 //
 
 import ServiceManagement
@@ -24,6 +26,8 @@ struct SettingsView: View {
 struct GeneralSettingsView: View {
     @AppStorage(DockIcon.preferenceKey) private var showsDockIcon = true
     @AppStorage(DockIcon.flatTileKey) private var flatDockIcon = true
+    @AppStorage(TrafficChartSettings.showsKey) private var showsTrafficChart = true
+    @AppStorage(TrafficChartSettings.intervalKey) private var trafficInterval = TrafficChartSettings.defaultInterval
 
     var body: some View {
         Form {
@@ -45,6 +49,20 @@ struct GeneralSettingsView: View {
                 } label: {
                     EmptyView()
                 }
+            }
+            Section(String(localized: "Sessions")) {
+                Toggle(isOn: $showsTrafficChart) {
+                    Text(String(localized: "Traffic chart"))
+                    Text(String(localized: "Everything the initiator sends and receives over the network, at the bottom of the Sessions screen. While this is on, the app asks for the numbers at the interval below, with the window closed too, so the chart has the last few minutes when you open it."))
+                }
+                Picker(String(localized: "Update every"), selection: $trafficInterval) {
+                    ForEach(TrafficChartSettings.intervals, id: \.self) { seconds in
+                        Text(Duration.seconds(seconds).formatted(
+                            .units(allowed: [.seconds, .minutes], width: .wide)))
+                            .tag(seconds)
+                    }
+                }
+                .disabled(!showsTrafficChart)
             }
         }
         .formStyle(.grouped)

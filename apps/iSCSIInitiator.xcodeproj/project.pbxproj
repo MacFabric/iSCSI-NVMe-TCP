@@ -24,6 +24,8 @@
 		26B9537B549DE90F32FE867E /* iSCSIKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1930AC270A5C69BFDB1258AA /* iSCSIKit */; };
 		2E1FFE246D597C651BD5C482 /* InstallLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CC1D231F0FFC5DB1C566C42 /* InstallLocation.swift */; };
 		2FCD39A4CA774D55F3735886 /* SessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5D39B691CCE7444B689581C /* SessionsView.swift */; };
+		2FDA4B324A1FF5E6F7BA4D17 /* TrafficChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2855CD529A88D4C9BF219BD1 /* TrafficChart.swift */; };
+		3584F9ACB911B9790055913F /* TrafficMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D0822FB986C26A0A6E72E88 /* TrafficMonitor.swift */; };
 		38D2F43CBEABA2674E7A6B35 /* iscsictl in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 61D2387091929A6D361CF0DE /* iscsictl */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3982D9B9A332FCB9061C3BFA /* iSCSIDext.iig in Sources */ = {isa = PBXBuildFile; fileRef = 3DC08C498B489B3118E2CF64 /* iSCSIDext.iig */; };
 		418C66FD8AB5C17288BCD8E0 /* me.herko.iSCSIInitiator.daemon.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = 3D7813599A3D7B14A72BA71F /* me.herko.iSCSIInitiator.daemon.plist */; };
@@ -176,7 +178,9 @@
 		1E7A00F869F8056AEACDFFAA /* iSCSIDext.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = iSCSIDext.cpp; sourceTree = "<group>"; };
 		205C0EEE79FC0ACFEE720391 /* FSKitEnablement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FSKitEnablement.swift; sourceTree = "<group>"; };
 		24DACD1EADC8A79E88E09803 /* AutoAttacher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoAttacher.swift; sourceTree = "<group>"; };
+		2855CD529A88D4C9BF219BD1 /* TrafficChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficChart.swift; sourceTree = "<group>"; };
 		2A51665D23F6697ABEC86D11 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		2D0822FB986C26A0A6E72E88 /* TrafficMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficMonitor.swift; sourceTree = "<group>"; };
 		3071CFD21D92FAF593C1D5E5 /* DiscoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryView.swift; sourceTree = "<group>"; };
 		3079D57585D96DD2ADCA8879 /* iSCSIFSExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iSCSIFSExtension.swift; sourceTree = "<group>"; };
 		3585A0A81F56D11FC7F6743D /* SetupStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupStep.swift; sourceTree = "<group>"; };
@@ -390,6 +394,7 @@
 				CC92CE210A348574D9BEDCE3 /* LocalizedStorageError.swift */,
 				89472971AD8F995DD4FCCA0D /* LoginItem.swift */,
 				ED9A77FA78FACFBDB5AB51F4 /* NetworkInterfaceNames.swift */,
+				2D0822FB986C26A0A6E72E88 /* TrafficMonitor.swift */,
 				506DA6C808D5BBEAD9778417 /* UpdateController.swift */,
 			);
 			path = Client;
@@ -403,6 +408,7 @@
 				E5D39B691CCE7444B689581C /* SessionsView.swift */,
 				CEB7014D643231D7883A0AD4 /* SidebarRow.swift */,
 				A78E2D4EB65C66F2C89DCBF1 /* TargetsView.swift */,
+				2855CD529A88D4C9BF219BD1 /* TrafficChart.swift */,
 				66A066551C98F53B7638A06D /* UninstallView.swift */,
 			);
 			path = Windows;
@@ -802,6 +808,8 @@
 				F74EF9940358FC4AEA094B4D /* SetupView.swift in Sources */,
 				56E053A775D10A0F3E3B5BBF /* SidebarRow.swift in Sources */,
 				55788E1D687E363D11E508DE /* TargetsView.swift in Sources */,
+				2FDA4B324A1FF5E6F7BA4D17 /* TrafficChart.swift in Sources */,
+				3584F9ACB911B9790055913F /* TrafficMonitor.swift in Sources */,
 				B131D51A4DE8326CD0998844 /* UninstallView.swift in Sources */,
 				806A6B4A377EDE0322099A45 /* Uninstaller.swift in Sources */,
 				0A1E5B3A505EB26A5F1C8F16 /* UpdateController.swift in Sources */,

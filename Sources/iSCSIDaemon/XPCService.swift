@@ -313,7 +313,9 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
             initiatorName: core.initiatorName,
             // Which copy launchd runs, so the app can tell a daemon registered
             // from another copy of itself (docs/daemon-registration.md).
-            bundlePath: DaemonPlacement.bundlePath(ofBundleAt: Bundle.main.bundleURL)
+            bundlePath: DaemonPlacement.bundlePath(ofBundleAt: Bundle.main.bundleURL),
+            // Atomics, so this does not wait on the core either.
+            traffic: core.traffic.totals
         )
         do {
             reply(try JSONEncoder().encode(payload), nil)

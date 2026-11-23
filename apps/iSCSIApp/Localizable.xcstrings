@@ -247,6 +247,22 @@
         }
       }
     },
+    "%@/s": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@/s"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@/s"
+          }
+        }
+      }
+    },
     "%lld GB": {
       "localizations": {
         "es": {
@@ -1415,6 +1431,38 @@
         }
       }
     },
+    "Data received:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datos recibidos:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已接收数据："
+          }
+        }
+      }
+    },
+    "Data sent:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Datos enviados:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已发送数据："
+          }
+        }
+      }
+    },
     "Delete saved targets and passwords": {
       "localizations": {
         "es": {
@@ -1667,6 +1715,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "诊断信息"
+          }
+        }
+      }
+    },
+    "Direction": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dirección"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向"
           }
         }
       }
@@ -2115,6 +2179,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "所有内容已移除。"
+          }
+        }
+      }
+    },
+    "Everything the initiator has sent and received over the network since its background service started, iSCSI and NVMe/TCP alike.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todo lo que el iniciador ha enviado y recibido por la red desde que se inició su servicio en segundo plano, tanto iSCSI como NVMe/TCP."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自后台服务启动以来，发起端通过网络发送和接收的全部数据，iSCSI 和 NVMe/TCP 均计算在内。"
+          }
+        }
+      }
+    },
+    "Everything the initiator sends and receives over the network, at the bottom of the Sessions screen. While this is on, the app asks for the numbers at the interval below, with the window closed too, so the chart has the last few minutes when you open it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todo lo que el iniciador envía y recibe por la red, en la parte inferior de la pantalla Sesiones. Mientras esté activado, la app pide los datos con la frecuencia de abajo, también con la ventana cerrada, para que el gráfico ya tenga los últimos minutos al abrirla."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在“连接状态”屏幕底部显示发起端通过网络发送和接收的全部数据。开启后，即使窗口已关闭，应用也会按下方的间隔获取数据，因此打开窗口时图表已包含最近几分钟的记录。"
           }
         }
       }
@@ -2659,6 +2755,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "本地缓存"
+          }
+        }
+      }
+    },
+    "Measuring…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Midiendo…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在测量…"
           }
         }
       }
@@ -3370,6 +3482,22 @@
         }
       }
     },
+    "Rate": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velocidad"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "速率"
+          }
+        }
+      }
+    },
     "Raw device, nothing mounted": {
       "localizations": {
         "es": {
@@ -3446,6 +3574,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "已就绪"
+          }
+        }
+      }
+    },
+    "Received": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recibido"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已接收"
+          }
+        }
+      }
+    },
+    "Receiving:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recibiendo:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接收："
           }
         }
       }
@@ -3974,6 +4134,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择一个 %1$@ 目标以移除"
+          }
+        }
+      }
+    },
+    "Sending:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviando:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送："
+          }
+        }
+      }
+    },
+    "Sent": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已发送"
           }
         }
       }
@@ -4938,6 +5130,54 @@
         }
       }
     },
+    "Time": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hora"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "时间"
+          }
+        }
+      }
+    },
+    "Traffic": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tráfico"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流量"
+          }
+        }
+      }
+    },
+    "Traffic chart": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gráfico de tráfico"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流量图表"
+          }
+        }
+      }
+    },
     "Turn On": {
       "localizations": {
         "es": {
@@ -5014,6 +5254,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "注销"
+          }
+        }
+      }
+    },
+    "Update every": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualizar cada"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新间隔"
           }
         }
       }
