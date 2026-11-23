@@ -333,14 +333,19 @@ judge is marked so; the rest was read with `lsappinfo`, `defaults` and the
 | Show in Dock off and on, Settings open; Settings… from the menu bar with the icon off | icon goes and comes back, the window stays in front | pass by eye (the user), 59.1 |
 | The Dock's plug-in host restarted with `FlatDockIcon` unset, then false | "drew the flat tile", then "drew the standard tile" | pass, 59.2 |
 | `DockTileStyleChanged` posted with `flat` false, then true | the loaded plug-in redraws each time, without a reload | pass, 59.2 |
-| Edge-to-edge off and on, app running and with the tile kept in the Dock after quitting | the squircled icon, then the flat one, in both cases | by eye, open |
+| Edge-to-edge off and on, app running and with the tile kept in the Dock after quitting | the squircled icon, then the flat one, in both cases; the plug-in logs each flip from Settings | pass by eye (the user), 59.2 |
 
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped
 until it restarts, at the next login or after a crash. That host ignores
 SIGTERM. `kill -KILL` brings a new one up within a second with the installed
 plug-in, and the Dock itself keeps running. The plug-in loads at all only while
-its background item (type "dock tile" in `sfltool dumpbtm`) is allowed.
+its background item (type "dock tile" in `sfltool dumpbtm`) is allowed: in
+System Settings that is its own **Dock Tile** switch, under Login Items &
+Extensions, in the app's Extensions next to FSKit Modules, so turning it off
+leaves the daemon alone. On 26.x the FSKit Modules switch beside it shows off
+even with the module enabled; that is the stuck switch in
+`docs/backend-a-fskit-notes.md`, not a fault.
 
 ## Fuzzing
 

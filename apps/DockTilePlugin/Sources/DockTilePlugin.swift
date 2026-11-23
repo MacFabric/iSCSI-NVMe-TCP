@@ -11,9 +11,9 @@
 // bundle honours that too, or the icon would change shape every time the app
 // quit. It runs in the Dock's plug-in host, not in the app, so it reads the
 // app's preferences by domain, and it redraws when the app says the switch
-// moved. macOS loads it only while its background item ("dock tile", under
-// Login Items & Extensions) is allowed; otherwise the Dock draws the icon
-// itself, squircle and all, whatever the switch says.
+// moved. macOS loads it only while the app's Dock Tile switch is on (System
+// Settings, Login Items & Extensions, the app's Extensions); otherwise the
+// Dock draws the icon itself, squircle and all, whatever the switch says.
 import AppKit
 import os
 
