@@ -2263,6 +2263,22 @@
         }
       }
     },
+    "General": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用"
+          }
+        }
+      }
+    },
     "Give up per-write durability?": {
       "localizations": {
         "es": {
@@ -3978,6 +3994,22 @@
         }
       }
     },
+    "Settings…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configuración…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
+          }
+        }
+      }
+    },
     "Setup": {
       "localizations": {
         "es": {
@@ -4038,6 +4070,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示"
+          }
+        }
+      }
+    },
+    "Show in Dock": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar en el Dock"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在程序坞中显示"
           }
         }
       }
@@ -5094,6 +5142,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请等待操作完成后重试。"
+          }
+        }
+      }
+    },
+    "When this is off, the app is in the menu bar only. Opening it again from Finder or Spotlight shows its window.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si está desactivado, la app solo aparece en la barra de menús. Para ver su ventana, vuelve a abrirla desde el Finder o Spotlight."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后，应用只显示在菜单栏中。从 Finder 或聚焦搜索再次打开应用即可显示其窗口。"
           }
         }
       }

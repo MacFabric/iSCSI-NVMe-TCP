@@ -11,6 +11,7 @@ import SwiftUI
 struct MenuBarContent: View {
     @ObservedObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,6 +43,12 @@ struct MenuBarContent: View {
             }
             menuButton(String(localized: "iSCSI/NVMe/TCP Initiator…"), systemImage: "macwindow") {
                 openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            // Also in the app menu, but with the Dock icon off that menu is
+            // only there while a window is in front: this is the way in.
+            menuButton(String(localized: "Settings…"), systemImage: "gearshape") {
+                openSettings()
                 NSApp.activate(ignoringOtherApps: true)
             }
             // Second from last, above Quit. It used to sit between "Detach All"

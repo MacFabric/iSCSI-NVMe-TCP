@@ -2,11 +2,8 @@
 //  iSCSIApp.swift
 //  Scene graph for iSCSI Initiator.
 //
-//  MenuBarExtra plus a real window, and deliberately **no LSUIElement**. A
-//  storage manager needs a Dock icon: when a volume vanishes, "where did my disk
-//  go" has to be answerable by looking for the app that mounted it, and an app
-//  that lives only in the menu bar cannot be found by someone who does not
-//  already know it is there.
+//  MenuBarExtra plus a real window, and deliberately **no LSUIElement**: the
+//  Dock icon is on unless Settings turns it off (`DockIcon` says why).
 //
 //  The window does not open by itself at launch: a login launch attaches
 //  marked targets with nothing on screen. `AppDelegate` decides, and
@@ -25,28 +22,8 @@ struct ISCSIInitiatorApp: App {
     private var model: AppModel { appDelegate.model }
 
     init() {
-        // The dock tile plug-in only covers the tile while the app is NOT
-        // running; install the same un-squircled icon for the running case.
         // Deferred so NSApp exists.
-        DispatchQueue.main.async { Self.installDockIcon() }
-    }
-
-    /// Draws icon.png straight into the Dock tile, escaping macOS 26's
-    /// forced squircle backdrop. The image lives in the dock tile plug-in
-    /// bundle so it ships only once.
-    @MainActor
-    private static func installDockIcon() {
-        guard let url = Bundle.main.builtInPlugInsURL?.appendingPathComponent(
-            "iSCSI Initiator Dock.docktileplugin/Contents/Resources/DockIcon.png"),
-            let image = NSImage(contentsOf: url)
-        else { return }
-        let tile = NSApplication.shared.dockTile
-        let view = NSImageView(frame: NSRect(origin: .zero, size: tile.size))
-        view.imageScaling = .scaleProportionallyUpOrDown
-        view.autoresizingMask = [.width, .height]
-        view.image = image
-        tile.contentView = view
-        tile.display()
+        DispatchQueue.main.async { DockIcon.installTile() }
     }
 
     var body: some Scene {
@@ -77,6 +54,10 @@ struct ISCSIInitiatorApp: App {
             MenuBarLabel(model: model)
         }
         .menuBarExtraStyle(.window)
+
+        Settings {
+            SettingsView()
+        }
     }
 }
 

@@ -30,6 +30,10 @@ private let launchLog = Logger(subsystem: "me.herko.iSCSIInitiator.app", categor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let model = AppModel()
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        DockIcon.applyAtLaunch()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         LoginItem.applyRelaunchPolicy()
         if LoginLaunch.isLoginItemLaunch(NSAppleEventManager.shared().currentAppleEvent) {
