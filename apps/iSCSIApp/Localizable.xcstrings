@@ -1831,6 +1831,22 @@
         }
       }
     },
+    "Edge-to-edge Dock icon": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Icono del Dock de borde a borde"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全尺寸程序坞图标"
+          }
+        }
+      }
+    },
     "Edit %@": {
       "localizations": {
         "es": {
@@ -4102,6 +4118,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Finder 中显示"
+          }
+        }
+      }
+    },
+    "Shows the icon as designed, without the rounded-square backdrop macOS adds. While the app is not running, this also needs its Dock extension allowed in Login Items & Extensions.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muestra el icono tal como fue diseñado, sin el fondo de cuadrado redondeado que agrega macOS. Mientras la app no está abierta, también requiere que su extensión del Dock esté permitida en Elementos de inicio y extensiones."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按原设计显示图标，不加 macOS 附加的圆角方形底板。应用未运行时，还需要在“登录项与扩展”中允许其程序坞扩展。"
           }
         }
       }

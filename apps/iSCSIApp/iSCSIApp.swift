@@ -23,7 +23,7 @@ struct ISCSIInitiatorApp: App {
 
     init() {
         // Deferred so NSApp exists.
-        DispatchQueue.main.async { DockIcon.installTile() }
+        DispatchQueue.main.async { DockIcon.drawTile() }
     }
 
     var body: some Scene {
