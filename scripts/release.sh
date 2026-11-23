@@ -546,7 +546,7 @@ codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | sed 's/^/  /'
 
 # ------------------------------------------------------------- 5. notarize app
 if [ "$SKIP_NOTARIZE" -eq 0 ]; then
-    say "notarizing the app (pass 1 of 2)"
+    if [ "$APP_ONLY" -eq 1 ]; then say "notarizing the app"; else say "notarizing the app (pass 1 of 2)"; fi
     ZIP="$BUILD/$APP_NAME-app.zip"
     rm -f "$ZIP"
     ditto -c -k --keepParent "$APP" "$ZIP"
