@@ -145,7 +145,11 @@ struct MainWindow: View {
                                needsAttention: item == .setup && model.setup.needsAttention)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 180, max: 220)
+            // The ideal width is set by the longest title, Spanish "Configuración
+            // inicial" (about 123 pt at the sidebar's 13 pt), with room for the
+            // "!" badge beside it. At 180 that title was cut off even without
+            // the badge.
+            .navigationSplitViewColumnWidth(min: 160, ideal: 220, max: 280)
         } detail: {
             switch section {
             case .targets:  TargetsView(model: model)
