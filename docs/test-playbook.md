@@ -347,6 +347,19 @@ leaves the daemon alone. On 26.x the FSKit Modules switch beside it shows off
 even with the module enabled; that is the stuck switch in
 `docs/backend-a-fskit-notes.md`, not a fault.
 
+## Sessions traffic chart (0.11.0, 2026-11-23)
+
+On VM 26 (26.7.3), with `iscsi-target-sim --nvme` running on the VM itself as
+`encrypted-test`, so nothing went to the NAS. The counting is covered by
+`TrafficCounterTests` (both send forms, receive, a failed send, path reporting
+kept, a daemon login and I/O) and the rate and gap rules by
+`TrafficHistoryTests`; what is left here is the app.
+
+| Check | Expected | Result |
+|---|---|---|
+| Sessions open, `encrypted-test` attached, a file copied to the volume | the chart moves in both directions; the side panel's totals and rates follow | works, as the user reported it, 59.3 |
+| The panel's totals against `nettop -P -L 1 -p iscsid` | the two agree, give or take the bytes in flight between samples | not run |
+
 ## Fuzzing
 
 Now in each engine's repository: iSCSIKit's `scripts/fuzz.sh` builds
