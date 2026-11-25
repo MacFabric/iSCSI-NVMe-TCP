@@ -5434,18 +5434,18 @@
         }
       }
     },
-    "When this is off, the app is in the menu bar only. Opening it again from Finder or Spotlight shows its window.": {
+    "When this is off, the app has a Dock icon and menus only while one of its windows is open. Otherwise it is in the menu bar only, and opening it again from Finder or Spotlight shows its window.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Si está desactivado, la app solo aparece en la barra de menús. Para ver su ventana, vuelve a abrirla desde el Finder o Spotlight."
+            "value": "Si está desactivado, la app solo tiene icono en el Dock y menús mientras alguna de sus ventanas está abierta. El resto del tiempo solo aparece en la barra de menús, y para ver su ventana basta con volver a abrirla desde el Finder o Spotlight."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭后，应用只显示在菜单栏中。从 Finder 或聚焦搜索再次打开应用即可显示其窗口。"
+            "value": "关闭后，只有在应用的某个窗口打开时，才会显示程序坞图标和菜单。其他时候应用只显示在菜单栏中，从 Finder 或聚焦搜索再次打开应用即可显示其窗口。"
           }
         }
       }

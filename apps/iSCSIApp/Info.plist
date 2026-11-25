@@ -47,6 +47,11 @@
     <false/>
     <key>SUAllowsAutomaticUpdates</key>
     <false/>
+    <!-- Starts without a Dock icon, which DockIcon.applyAtLaunch adds unless
+         Settings turned it off. Without this key the Dock showed the icon
+         through launch and then dropped it for everyone who had it off. -->
+    <key>LSUIElement</key>
+    <true/>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <!-- Draws icon.png straight into the Dock tile while the app isn't

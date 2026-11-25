@@ -2,7 +2,8 @@
 //  SettingsView.swift
 //  The Settings window: the app menu's Settings… (⌘,), and the same item in
 //  the menu bar's drop-down. That second way in matters once the Dock icon is
-//  off, because the app menu is then only there while a window is in front.
+//  off, because the app menu then comes and goes with the icon, and with no
+//  window open neither is there.
 //
 //  One tab per area, in the toolbar, as in the system's own apps. The traffic
 //  chart's two settings take effect through `TrafficMonitor`, which watches
@@ -34,7 +35,7 @@ struct GeneralSettingsView: View {
             Section {
                 Toggle(isOn: $showsDockIcon) {
                     Text(String(localized: "Show in Dock"))
-                    Text(String(localized: "When this is off, the app is in the menu bar only. Opening it again from Finder or Spotlight shows its window."))
+                    Text(String(localized: "When this is off, the app has a Dock icon and menus only while one of its windows is open. Otherwise it is in the menu bar only, and opening it again from Finder or Spotlight shows its window."))
                 }
                 // Not tied to the switch above: a tile kept in the Dock still
                 // shows while the app is not running, whatever that says.

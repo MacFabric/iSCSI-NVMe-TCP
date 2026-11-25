@@ -335,6 +335,26 @@ judge is marked so; the rest was read with `lsappinfo`, `defaults` and the
 | `DockTileStyleChanged` posted with `flat` false, then true | the loaded plug-in redraws each time, without a reload | pass, 59.2 |
 | Edge-to-edge off and on, app running and with the tile kept in the Dock after quitting | the squircled icon, then the flat one, in both cases; the plug-in logs each flip from Settings | pass by eye (the user), 59.2 |
 
+**59.5 failed with Show in Dock off**, by eye (the user): a launch by hand
+showed the icon through launch and then dropped it, and with the window in
+front the menu bar was still the previous app's. The first was the missing
+LSUIElement. The second is what `.accessory` means: no menu bar, ever. Since
+59.6, Info.plist has LSUIElement, and off means the icon and the menus only
+while a window is open, which turning the switch off in Settings now shows
+only when Settings closes. The second row above no longer describes it. Watch
+`/usr/bin/log stream --info --debug --predicate 'subsystem ==
+"me.herko.iSCSIInitiator.app" AND category == "dock"'`.
+
+| Check (59.6) | Expected | Result |
+|---|---|---|
+| Show in Dock on (or unset), launch by hand | the icon a moment after launch, never before; the app's menus with the window in front | not run |
+| Show in Dock off, launch by hand | no icon during launch; the icon and the app's menus arrive with the window | not run |
+| Show in Dock off, login launch | no icon and no window | not run |
+| Show in Dock off, the menu bar item's drop-down opened, nothing else | no icon | not run |
+| Show in Dock off: close the window; open Settings from the drop-down; close it; open the window from the drop-down | the icon and menus go with the last window and come back with the next, the menu bar the app's each time: `menu bar claimed`, or no line, never `still not ours` | not run |
+| Show in Dock off, window open: minimize it, then ⌘H | the icon stays both times, and brings the window back | not run |
+| Show in Dock switched off in Settings, then Settings closed | the icon stays while Settings is open, and goes with it | not run |
+
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped
 until it restarts, at the next login or after a crash. That host ignores
