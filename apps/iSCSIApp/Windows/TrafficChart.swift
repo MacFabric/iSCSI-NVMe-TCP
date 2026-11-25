@@ -9,6 +9,7 @@
 //  bigger area is more bytes whichever side it is on.
 //
 
+import AppKit
 import Charts
 import InitiatorShared
 import SwiftUI
@@ -25,15 +26,83 @@ struct TrafficPanel: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            TrafficChart(history: monitor.history, span: span)
+            TrafficChart(history: monitor.drawn, span: span)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
             Divider()
-            TrafficFigures(history: monitor.history)
+            TrafficFigures(history: monitor.drawn)
                 .padding(.horizontal, 14)
                 .frame(width: 250)
         }
         .frame(height: 124)
+        // `drawn` moves only while this says the panel can be seen.
+        .background(OnScreenProbe(monitor: monitor))
+    }
+}
+
+/// Tells the monitor whether the panel can be seen. One AppKit answer covers
+/// every way it can stop being seen: the window's occlusion state has no
+/// `.visible` while it is closed, minimized, wholly covered, on another Space
+/// or hidden with the app, or while the display sleeps. Leaving the Sessions
+/// screen takes the probe out of its window, which reports the same.
+private struct OnScreenProbe: NSViewRepresentable {
+    let monitor: TrafficMonitor
+
+    func makeNSView(context: Context) -> ProbeView { ProbeView(monitor: monitor) }
+    func updateNSView(_ view: ProbeView, context: Context) {}
+
+    static func dismantleNSView(_ view: ProbeView, coordinator: ()) {
+        view.stopWatching()
+        view.report(onScreen: false)
+    }
+
+    final class ProbeView: NSView {
+        private let monitor: TrafficMonitor
+        private let token = UUID()
+        private var occlusion: (any NSObjectProtocol)?
+
+        init(monitor: TrafficMonitor) {
+            self.monitor = monitor
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used from a nib") }
+
+        // Only there to look: the chart's hover must reach the chart.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopWatching()
+            occlusion = window.map { window in
+                NotificationCenter.default.addObserver(
+                    forName: NSWindow.didChangeOcclusionStateNotification,
+                    object: window, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reportWindow() }
+                }
+            }
+            reportWindow()
+        }
+
+        func stopWatching() {
+            if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
+            occlusion = nil
+        }
+
+        private func reportWindow() {
+            report(onScreen: window?.occlusionState.contains(.visible) == true)
+        }
+
+        /// Sent on a later turn of the main loop: this can run inside the
+        /// SwiftUI update that adds or removes the panel, where the monitor
+        /// may not publish. Everything it needs is taken now, so the report
+        /// arrives even when this view is gone by then.
+        func report(onScreen: Bool) {
+            let monitor = monitor, token = token
+            Task { @MainActor in monitor.setOnScreen(onScreen, viewer: token) }
+        }
     }
 }
 

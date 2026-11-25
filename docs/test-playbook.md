@@ -359,6 +359,13 @@ kept, a daemon login and I/O) and the rate and gap rules by
 |---|---|---|
 | Sessions open, `encrypted-test` attached, a file copied to the volume | the chart moves in both directions; the side panel's totals and rates follow | works, as the user reported it, 59.3 |
 | The panel's totals against `nettop -P -L 1 -p iscsid` | the two agree, give or take the bytes in flight between samples | not run |
+| The chart moving, then in turn: another pane, the window minimized, ⌘H, the window covered by another, on another Space, closed | `chart off screen, sampling only` each time, and `chart on screen, drawing` on coming back, with the minutes in between drawn at once | not run |
+| A window covering only part of the Sessions window | no `off screen` line: the chart keeps moving | not run |
+
+The log lines are the app's, at debug level:
+`/usr/bin/log stream --info --debug --predicate 'subsystem == "me.herko.iSCSIInitiator.app" AND category == "traffic"'`.
+Sampling goes on while the chart is off screen, so coming back shows the
+whole span and not a blank one.
 
 ## Fuzzing
 
