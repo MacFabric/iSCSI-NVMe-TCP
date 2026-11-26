@@ -50,12 +50,14 @@ struct MenuBarContent: View {
                 }
             }
             menuButton(String(localized: "iSCSI/NVMe/TCP Initiator…"), systemImage: "macwindow") {
+                DockIcon.prepareForWindow()
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
             // Also in the app menu, but with the Dock icon off there is no app
             // menu until a window is open: this is the way in.
             menuButton(String(localized: "Settings…"), systemImage: "gearshape") {
+                DockIcon.prepareForWindow()
                 openSettings()
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -77,6 +79,7 @@ struct MenuBarContent: View {
     private var setupBanner: some View {
         Button {
             MenuBarWindow.close()
+            DockIcon.prepareForWindow()
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         } label: {

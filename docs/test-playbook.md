@@ -364,8 +364,23 @@ says so at debug level, and logs an error if it found no button.
 
 | Check (59.7) | Expected | Result |
 |---|---|---|
-| In the drop-down: the window item, Settings…, Check for Updates…, Show, the setup banner | the drop-down closes and the item's destination comes up; the menu bar item is no longer highlighted, and one click opens it again | not run |
+| In the drop-down: the window item, Settings…, Check for Updates…, Show, the setup banner | the drop-down closes and the item's destination comes up; the menu bar item is no longer highlighted, and one click opens it again | pass by eye (the user), 59.7; but see below |
 | In the drop-down: Attach, Eject, Detach All | the drop-down stays open, with the row's progress in it | not run |
+
+On 59.7, with Show in Dock off, the `dock` log said `menu bar still not ours
+after reactivating` every time a window opened from the drop-down. A screenshot
+at 16:32 showed it was wrong: the app's own menus were in the menu bar and the
+app was in front (`lsappinfo front`). But Settings had come up without the
+focus (grey traffic lights, dimmed title; the user saw it lose focus). The
+check, `menuBarOwningApplication`, misreported each time, so the workaround
+behind it ran each time: deactivate, reactivate, then bring back the key or
+main window. That took the focus from Settings and, with no such window at
+that moment, never gave it back. 59.8 drops the check and the workaround, and
+makes the app `.regular` before it opens a window and activates for it.
+
+| Check (59.8) | Expected | Result |
+|---|---|---|
+| Show in Dock off: Settings… and the window item from the drop-down, then a launch by hand | the window comes up with the focus (coloured traffic lights), the app's menus and the Dock icon with it | not run |
 
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped

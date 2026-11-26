@@ -33,6 +33,7 @@ struct MenuBarLabel: View {
             .onChange(of: model.wantsMainWindow, initial: true) { _, wants in
                 guard wants else { return }
                 model.wantsMainWindow = false
+                DockIcon.prepareForWindow()
                 openWindow(id: "main")
                 NSApp.activate()
             }

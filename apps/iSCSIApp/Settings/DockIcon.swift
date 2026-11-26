@@ -22,6 +22,13 @@
 //  and the menus, closing the last takes them away, and a login launch, which
 //  opens nothing, shows neither.
 //
+//  Where the app opens a window itself, `prepareForWindow` makes it `.regular`
+//  first, so the activation that follows is an ordinary one and the window
+//  comes up with the focus. 59.7 instead checked `menuBarOwningApplication`
+//  after each promotion, and stepped aside and back when it said the menu bar
+//  was another app's. It said so every time, with the app's own menus on
+//  screen, and the stepping aside left the new window without the focus.
+//
 //  With the icon off and the menu bar item hidden as well (in System Settings,
 //  or by the notch on a full menu bar) the app has nothing on screen at all.
 //  Opening it again from Finder or Spotlight is then the way back to its window:
@@ -64,8 +71,8 @@ enum DockIcon {
     private static var windowObservers: [any NSObjectProtocol] = []
 
     /// From `applicationWillFinishLaunching`, before any window exists and
-    /// before the app is active, which is when becoming `.regular` hands it
-    /// the menu bar without help (`claimMenuBar`).
+    /// before the app is active: `.regular` first, activation after, the
+    /// order `prepareForWindow` keeps too.
     static func applyAtLaunch() {
         if isShown { NSApp.setActivationPolicy(.regular) }
         guard windowObservers.isEmpty else { return }
@@ -107,10 +114,22 @@ enum DockIcon {
         guard NSApp.activationPolicy() != wanted else { return }
         NSApp.setActivationPolicy(wanted)
         dockLog.notice("activation policy \(wanted == .regular ? "regular" : "accessory", privacy: .public): Show in Dock \(shown ? "on" : "off", privacy: .public), window open \(windowOpen ? "yes" : "no", privacy: .public)")
-        if wanted == .regular {
-            // A new icon, so a new tile to draw on.
-            drawTile()
-            claimMenuBar()
+        // A new icon, so a new tile to draw on.
+        if wanted == .regular { drawTile() }
+    }
+
+    /// The app is about to open a window and activate for it. Becoming
+    /// `.regular` before that activation, not after it from the window
+    /// observer, is what gives the window the focus. If no window comes after
+    /// all, the check a moment later sets the policy back.
+    static func prepareForWindow() {
+        guard NSApp.activationPolicy() != .regular else { return }
+        NSApp.setActivationPolicy(.regular)
+        dockLog.notice("activation policy regular: a window is opening")
+        drawTile()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            update()
         }
     }
 
@@ -120,37 +139,6 @@ enum DockIcon {
     /// popovers and panels.
     private static var hasWindowOpen: Bool {
         NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
-    }
-
-    /// An app that becomes `.regular` while it is already active, as it can
-    /// be when a window opens from the menu bar item, is widely reported to
-    /// get its Dock icon but not the menu bar, which stays with the app before
-    /// it until this one is activated again. So: look, and if the menu bar is
-    /// not ours, step aside and come back, with the window that was in front
-    /// in front again. The `dock` log says which happened.
-    private static func claimMenuBar() {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(100))
-            guard NSApp.activationPolicy() == .regular, NSApp.isActive else { return }
-            if ownsMenuBar {
-                dockLog.debug("menu bar ours as is")
-                return
-            }
-            // A window that counts, never the menu bar item's: bringing that
-            // back would reopen a drop-down its item just closed.
-            let window = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 }.first { $0.canBecomeMain }
-            NSApp.deactivate()
-            try? await Task.sleep(for: .milliseconds(50))
-            NSApp.activate(ignoringOtherApps: true)
-            window?.makeKeyAndOrderFront(nil)
-            try? await Task.sleep(for: .milliseconds(250))
-            dockLog.notice("menu bar \(ownsMenuBar ? "claimed" : "still not ours", privacy: .public) after reactivating")
-        }
-    }
-
-    private static var ownsMenuBar: Bool {
-        NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
-            == ProcessInfo.processInfo.processIdentifier
     }
 
     /// The Settings switch for the icon's shape: this tile now, the
