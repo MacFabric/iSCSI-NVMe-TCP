@@ -355,6 +355,18 @@ only when Settings closes. The second row above no longer describes it. Watch
 | Show in Dock off, window open: minimize it, then ⌘H | the icon stays both times, and brings the window back | not run |
 | Show in Dock switched off in Settings, then Settings closed | the icon stays while Settings is open, and goes with it | not run |
 
+On 59.6 the menu bar item's drop-down stayed open on top of Settings after
+Settings… was clicked in it (the user's screenshot): SwiftUI closes a
+`.window`-style `MenuBarExtra` only on a click elsewhere, Escape or the app
+losing focus, and has no call to close it. Since 59.7 the items that go
+elsewhere close it by clicking the item's button; the `menubar` log category
+says so at debug level, and logs an error if it found no button.
+
+| Check (59.7) | Expected | Result |
+|---|---|---|
+| In the drop-down: the window item, Settings…, Check for Updates…, Show, the setup banner | the drop-down closes and the item's destination comes up; the menu bar item is no longer highlighted, and one click opens it again | not run |
+| In the drop-down: Attach, Eject, Detach All | the drop-down stays open, with the row's progress in it | not run |
+
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped
 until it restarts, at the next login or after a crash. That host ignores

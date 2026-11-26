@@ -5,7 +5,15 @@
 //  The fast path: see what is mounted, mount or unmount it, get to it in Finder.
 //  Anything that needs typing lives in the window.
 //
+//  What closes it, as in Control Center: an item that goes somewhere else (a
+//  window, Settings, Finder, the update check) closes it, and one whose result
+//  shows right here (Attach, Eject, Detach All, with progress in the row) does
+//  not. SwiftUI closes this window only on a click elsewhere, Escape, or the
+//  app losing focus, so the first kind has to close it: `MenuBarWindow`.
+//
 
+import AppKit
+import os
 import SwiftUI
 
 struct MenuBarContent: View {
@@ -33,7 +41,7 @@ struct MenuBarContent: View {
             Divider()
 
             if !model.attachments.attachments.isEmpty {
-                menuButton(String(localized: "Detach All"), systemImage: "eject") {
+                menuButton(String(localized: "Detach All"), systemImage: "eject", closesMenu: false) {
                     // Labelled with an eject icon and reachable only
                     // deliberately: the click is the consent, and the
                     // confirmation alert lives in a window that may not even
@@ -59,6 +67,7 @@ struct MenuBarContent: View {
         }
         .padding(.vertical, 6)
         .frame(width: 300)
+        .background(MenuBarWindowProbe())
         .task { await model.refresh() }
     }
 
@@ -67,6 +76,7 @@ struct MenuBarContent: View {
     /// rather than a warning.
     private var setupBanner: some View {
         Button {
+            MenuBarWindow.close()
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         } label: {
@@ -85,9 +95,14 @@ struct MenuBarContent: View {
         .buttonStyle(.plain)
     }
 
-    private func menuButton(_ title: String, systemImage: String,
+    /// `closesMenu`: whether the item goes somewhere else, which closes this
+    /// window first (see the file header).
+    private func menuButton(_ title: String, systemImage: String, closesMenu: Bool = true,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            if closesMenu { MenuBarWindow.close() }
+            action()
+        } label: {
             Label(title, systemImage: systemImage)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -124,7 +139,11 @@ private struct MenuRow: View {
                 ProgressView().controlSize(.small)
             } else if row.isAttached {
                 if row.volumePath != nil {
-                    Button(String(localized: "Show")) { model.reveal(row) }.buttonStyle(.link)
+                    Button(String(localized: "Show")) {
+                        MenuBarWindow.close()
+                        model.reveal(row)
+                    }
+                    .buttonStyle(.link)
                 }
                 Button(String(localized: "Eject")) { Task { await model.detach(row.target, ejectingMounted: true) } }
                     .buttonStyle(.borderless)
@@ -135,5 +154,64 @@ private struct MenuRow: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
+    }
+}
+
+private let menuLog = Logger(subsystem: "me.herko.iSCSIInitiator.app", category: "menubar")
+
+/// Closes the menu bar item's window the way a second click on the item does.
+/// SwiftUI has no call for it (`MenuBarExtra` takes no `isPresented`), and
+/// ordering the window out behind SwiftUI's back would leave the item
+/// highlighted and the next click spent closing a window already gone. So it
+/// clicks the item's button, which SwiftUI answers as it would a person.
+@MainActor
+enum MenuBarWindow {
+    /// The window this content is in, from `MenuBarWindowProbe`.
+    fileprivate static weak var window: NSWindow?
+
+    static func close() {
+        // Only an open window: a click on the item would otherwise open it.
+        guard let window, window.isVisible else { return }
+        guard let button = statusButton else {
+            menuLog.error("no status item button found; ordering the window out")
+            window.orderOut(nil)
+            return
+        }
+        button.performClick(nil)
+        menuLog.debug("closed by an item that goes elsewhere: \(window.isVisible ? "still visible" : "gone", privacy: .public)")
+    }
+
+    /// The menu bar item's button. AppKit keeps each status item in a window
+    /// of the app's own, and this app has one status item.
+    private static var statusButton: NSStatusBarButton? {
+        for candidate in NSApp.windows {
+            if let button = find(in: candidate.contentView) { return button }
+        }
+        return nil
+    }
+
+    private static func find(in view: NSView?) -> NSStatusBarButton? {
+        guard let view else { return nil }
+        if let button = view as? NSStatusBarButton { return button }
+        for subview in view.subviews {
+            if let button = find(in: subview) { return button }
+        }
+        return nil
+    }
+}
+
+/// Tells `MenuBarWindow` which window the drop-down is in.
+private struct MenuBarWindowProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> ProbeView { ProbeView() }
+    func updateNSView(_ view: ProbeView, context: Context) {}
+
+    final class ProbeView: NSView {
+        // Only there to look: clicks belong to the items above it.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { MenuBarWindow.window = window }
+        }
     }
 }

@@ -129,7 +129,6 @@ enum DockIcon {
     /// not ours, step aside and come back, with the window that was in front
     /// in front again. The `dock` log says which happened.
     private static func claimMenuBar() {
-        let window = NSApp.keyWindow ?? NSApp.mainWindow
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(100))
             guard NSApp.activationPolicy() == .regular, NSApp.isActive else { return }
@@ -137,6 +136,9 @@ enum DockIcon {
                 dockLog.debug("menu bar ours as is")
                 return
             }
+            // A window that counts, never the menu bar item's: bringing that
+            // back would reopen a drop-down its item just closed.
+            let window = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 }.first { $0.canBecomeMain }
             NSApp.deactivate()
             try? await Task.sleep(for: .milliseconds(50))
             NSApp.activate(ignoringOtherApps: true)
