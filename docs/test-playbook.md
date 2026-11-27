@@ -347,13 +347,13 @@ only when Settings closes. The second row above no longer describes it. Watch
 
 | Check (59.6) | Expected | Result |
 |---|---|---|
-| Show in Dock on (or unset), launch by hand | the icon a moment after launch, never before; the app's menus with the window in front | not run |
-| Show in Dock off, launch by hand | no icon during launch; the icon and the app's menus arrive with the window | not run |
+| Show in Dock on (or unset), launch by hand | the icon a moment after launch, never before; the app's menus with the window in front | icon pass, 59.8 (`open` over SSH: UIElement at 0.04 s, Foreground at 0.16 s); the window not in front, see below |
+| Show in Dock off, launch by hand | no icon during launch; the icon and the app's menus arrive with the window | icon pass, 59.8 (UIElement until `a window is opening`, Foreground 0.04 s later); the window not in front, from the Dock tile (the user) or over SSH, see below |
 | Show in Dock off, login launch | no icon and no window | not run |
-| Show in Dock off, the menu bar item's drop-down opened, nothing else | no icon | not run |
-| Show in Dock off: close the window; open Settings from the drop-down; close it; open the window from the drop-down | the icon and menus go with the last window and come back with the next, the menu bar the app's each time: `menu bar claimed`, or no line, never `still not ours` | not run |
-| Show in Dock off, window open: minimize it, then ⌘H | the icon stays both times, and brings the window back | not run |
-| Show in Dock switched off in Settings, then Settings closed | the icon stays while Settings is open, and goes with it | not run |
+| Show in Dock off, the menu bar item's drop-down opened, nothing else | no icon | pass by eye (the user), 59.8; but Escape did not close it, see below |
+| Show in Dock off: close the window; open Settings from the drop-down; close it; open the window from the drop-down | the icon and menus go with the last window and come back with the next, the menu bar the app's each time (59.6 and 59.7 logged `menu bar claimed` or `still not ours` here; since 59.8 there is no such line) | pass by eye (the user), 59.8, and the `dock` log agrees |
+| Show in Dock off, window open: minimize it, then ⌘H | the icon stays both times, and brings the window back | ⌘H pass, minimize **fail** (the user), 59.8: see below |
+| Show in Dock switched off in Settings, then Settings closed | the icon stays while Settings is open, and goes with it | pass by eye (the user), 59.8 |
 
 On 59.6 the menu bar item's drop-down stayed open on top of Settings after
 Settings… was clicked in it (the user's screenshot): SwiftUI closes a
@@ -380,7 +380,39 @@ makes the app `.regular` before it opens a window and activates for it.
 
 | Check (59.8) | Expected | Result |
 |---|---|---|
-| Show in Dock off: Settings… and the window item from the drop-down, then a launch by hand | the window comes up with the focus (coloured traffic lights), the app's menus and the Dock icon with it | not run |
+| Show in Dock off: Settings… and the window item from the drop-down, then a launch by hand | the window comes up with the focus (coloured traffic lights), the app's menus and the Dock icon with it | pass by eye (the user), 59.8 |
+
+The 59.6 table, run on 59.8 with Show in Dock off, failed in three places:
+
+- **A launch left the window behind.** That happened from the Dock tile (the
+  user), and from `open` over SSH with the icon on or off. The window came up
+  without the focus, under Finder's menus. Calculator, launched by the same
+  `open`, came to the front with its own menus. LaunchServices brings an app
+  to the front at launch only if it starts as an ordinary app, and since
+  LSUIElement this one starts as a UIElement. The app's own `activate()`
+  waits for the front app to yield, and nothing had. Sparkle's relaunch
+  after an update would have done the same. Since 59.9 a launch or a reopen
+  insists (`activate(ignoringOtherApps:)`). The window that an attach-at-login
+  run opens after failures still asks politely.
+- **Minimizing lost the window.** The `dock` log said `accessory ... window
+  open no` at the moment of minimizing: the occlusion change comes while the
+  window is neither visible nor yet `isMiniaturized`. The window then had no
+  Dock to go to and vanished, and the Dock tile did not bring it back. Only the
+  drop-down's window item did. Since 59.9 a window counts from
+  willMiniaturize on, and a minimized one no longer has to pass
+  `canBecomeMain`. A debug line on didMiniaturize records what that test
+  says.
+- **Escape did nothing** with the drop-down open, the icon off and no
+  window. Finder stayed the front app throughout. 59.9 closes the drop-down on
+  any Escape that reaches the app, and logs at debug level, on each
+  opening, whether the drop-down was key.
+
+| Check (59.9) | Expected | Result |
+|---|---|---|
+| Show in Dock off, then on: launch from the Dock tile, and with `open -a` over SSH | the window in front with the focus and the app's menus | not run |
+| Show in Dock off, window open: minimize it, then click the Dock tile | the icon stays, the window goes into the Dock and comes back; `minimized:` in the `dock` log | not run |
+| Show in Dock off, the app running with no window: click the kept Dock tile | the window comes up with the focus; `reopen, visible windows: no` in the `autoattach` log | not run |
+| The drop-down open: Escape, with no window open and with the window in front | it closes both times (`closed by Escape`); the `opened:` line says whether it was key | not run |
 
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped

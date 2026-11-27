@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             model.beginLoginLaunch()
         } else {
             launchLog.notice("launched by hand")
+            model.mainWindowTakesFocus = true
             model.wantsMainWindow = true
             model.updates.start()
         }
@@ -54,7 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     func applicationShouldHandleReopen(_ sender: NSApplication,
                                        hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { model.wantsMainWindow = true }
+        launchLog.notice("reopen, visible windows: \(hasVisibleWindows ? "yes" : "no", privacy: .public)")
+        if !hasVisibleWindows {
+            model.mainWindowTakesFocus = true
+            model.wantsMainWindow = true
+        }
         return false
     }
 }

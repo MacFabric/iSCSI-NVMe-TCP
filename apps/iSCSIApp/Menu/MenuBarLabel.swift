@@ -33,9 +33,23 @@ struct MenuBarLabel: View {
             .onChange(of: model.wantsMainWindow, initial: true) { _, wants in
                 guard wants else { return }
                 model.wantsMainWindow = false
+                let takesFocus = model.mainWindowTakesFocus
+                model.mainWindowTakesFocus = false
                 DockIcon.prepareForWindow()
                 openWindow(id: "main")
-                NSApp.activate()
+                // A launch by hand has to insist. The app starts as a
+                // UIElement (LSUIElement, see DockIcon), and LaunchServices
+                // brings an app to the front at launch only if it starts as
+                // an ordinary one: on 59.8 a launch from the Dock tile, and
+                // one from `open` over SSH with the icon on or off, left the
+                // window behind Finder's menus, where Calculator launched the
+                // same way came to the front. The polite `activate()` waits
+                // for the front app to yield, and nothing had.
+                if takesFocus {
+                    NSApp.activate(ignoringOtherApps: true)
+                } else {
+                    NSApp.activate()
+                }
             }
     }
 

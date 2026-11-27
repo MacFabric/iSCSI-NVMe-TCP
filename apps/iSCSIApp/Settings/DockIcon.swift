@@ -70,6 +70,13 @@ enum DockIcon {
     /// Window changes that can open the first window or close the last.
     private static var windowObservers: [any NSObjectProtocol] = []
 
+    /// Windows between willMiniaturize and didMiniaturize. Minimizing orders
+    /// the window out first, and the occlusion change that reports it comes
+    /// while the window is neither visible nor yet `isMiniaturized`. On 59.8
+    /// that turned the icon off mid-minimize, and the window, with no Dock
+    /// to go to, went nowhere: no icon, no window, nothing in the Dock.
+    private static var miniaturizing = Set<ObjectIdentifier>()
+
     /// From `applicationWillFinishLaunching`, before any window exists and
     /// before the app is active: `.regular` first, activation after, the
     /// order `prepareForWindow` keeps too.
@@ -83,6 +90,7 @@ enum DockIcon {
         let now: [Notification.Name] = [
             NSWindow.didChangeOcclusionStateNotification,
             NSWindow.didBecomeMainNotification,
+            NSWindow.didDeminiaturizeNotification,
             NSApplication.didUnhideNotification,
         ]
         for name in now {
@@ -91,10 +99,36 @@ enum DockIcon {
             })
         }
         windowObservers.append(center.addObserver(
-            forName: NSWindow.willCloseNotification, object: nil, queue: .main
-        ) { _ in
-            Task { @MainActor in update() }
+            forName: NSWindow.willMiniaturizeNotification, object: nil, queue: .main
+        ) { note in
+            guard let id = windowID(note) else { return }
+            MainActor.assumeIsolated { _ = miniaturizing.insert(id) }
         })
+        windowObservers.append(center.addObserver(
+            forName: NSWindow.didMiniaturizeNotification, object: nil, queue: .main
+        ) { note in
+            guard let id = windowID(note) else { return }
+            MainActor.assumeIsolated {
+                miniaturizing.remove(id)
+                if let window = NSApp.windows.first(where: { ObjectIdentifier($0) == id }) {
+                    dockLog.debug("minimized: \(String(describing: type(of: window)), privacy: .public), isMiniaturized \(window.isMiniaturized ? "yes" : "no", privacy: .public), canBecomeMain \(window.canBecomeMain ? "yes" : "no", privacy: .public)")
+                }
+                update()
+            }
+        })
+        windowObservers.append(center.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { note in
+            let id = windowID(note)
+            Task { @MainActor in
+                if let id { miniaturizing.remove(id) }
+                update()
+            }
+        })
+    }
+
+    private nonisolated static func windowID(_ note: Notification) -> ObjectIdentifier? {
+        (note.object as? NSWindow).map(ObjectIdentifier.init)
     }
 
     /// The Settings switch, while the app runs. Settings is a window, so
@@ -134,11 +168,17 @@ enum DockIcon {
     }
 
     /// A window someone opened and has not closed: the main window, Settings,
-    /// Sparkle's, minimized or not. Only windows that can become main count,
-    /// which leaves out the menu bar item's own window, sheets, alerts,
-    /// popovers and panels.
+    /// Sparkle's, minimized or not. On screen, only windows that can become
+    /// main count, which leaves out the menu bar item's own window, sheets,
+    /// alerts, popovers and panels. Off screen that test is not one to lean
+    /// on, so a minimized window, or one on its way there, counts if it has a
+    /// title bar and is not a panel.
     private static var hasWindowOpen: Bool {
-        NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
+        NSApp.windows.contains { window in
+            if window.isVisible { return window.canBecomeMain }
+            let minimized = window.isMiniaturized || miniaturizing.contains(ObjectIdentifier(window))
+            return minimized && window.styleMask.contains(.titled) && !(window is NSPanel)
+        }
     }
 
     /// The Settings switch for the icon's shape: this tile now, the

@@ -8,8 +8,11 @@
 //  What closes it, as in Control Center: an item that goes somewhere else (a
 //  window, Settings, Finder, the update check) closes it, and one whose result
 //  shows right here (Attach, Eject, Detach All, with progress in the row) does
-//  not. SwiftUI closes this window only on a click elsewhere, Escape, or the
-//  app losing focus, so the first kind has to close it: `MenuBarWindow`.
+//  not. SwiftUI closes this window only on a click elsewhere or the app
+//  losing focus, so the first kind has to close it: `MenuBarWindow`. Escape
+//  did nothing on 59.8, with the Dock icon off and no window open; since
+//  59.9 `MenuBarWindow` closes it on Escape whenever the key press reaches
+//  this app, and logs whether the window was key when it opened.
 //
 
 import AppKit
@@ -170,9 +173,41 @@ private let menuLog = Logger(subsystem: "me.herko.iSCSIInitiator.app", category:
 @MainActor
 enum MenuBarWindow {
     /// The window this content is in, from `MenuBarWindowProbe`.
-    fileprivate static weak var window: NSWindow?
+    fileprivate static weak var window: NSWindow? {
+        didSet { if let window, window !== oldValue { watch(window) } }
+    }
 
-    static func close() {
+    private static var shownObserver: (any NSObjectProtocol)?
+    private static var escapeMonitor: Any?
+
+    /// Escape closes a menu and Control Center, so it closes this too. A
+    /// local monitor hears it only when the key press comes to this app,
+    /// which needs the drop-down to be key: hence the debug line on each
+    /// opening, to say whether it was.
+    private static func watch(_ window: NSWindow) {
+        if let shownObserver { NotificationCenter.default.removeObserver(shownObserver) }
+        shownObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                guard let window = MenuBarWindow.window, window.occlusionState.contains(.visible) else { return }
+                menuLog.debug("opened: key \(window.isKeyWindow ? "yes" : "no", privacy: .public), app active \(NSApp.isActive ? "yes" : "no", privacy: .public)")
+            }
+        }
+        guard escapeMonitor == nil else { return }
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53, let target = event.window.map(ObjectIdentifier.init) else { return event }
+            let closed = MainActor.assumeIsolated { () -> Bool in
+                guard let window = MenuBarWindow.window, ObjectIdentifier(window) == target,
+                      window.isVisible else { return false }
+                close(reason: "Escape")
+                return true
+            }
+            return closed ? nil : event
+        }
+    }
+
+    static func close(reason: String = "an item that goes elsewhere") {
         // Only an open window: a click on the item would otherwise open it.
         guard let window, window.isVisible else { return }
         guard let button = statusButton else {
@@ -181,7 +216,7 @@ enum MenuBarWindow {
             return
         }
         button.performClick(nil)
-        menuLog.debug("closed by an item that goes elsewhere: \(window.isVisible ? "still visible" : "gone", privacy: .public)")
+        menuLog.debug("closed by \(reason, privacy: .public): \(window.isVisible ? "still visible" : "gone", privacy: .public)")
     }
 
     /// The menu bar item's button. AppKit keeps each status item in a window

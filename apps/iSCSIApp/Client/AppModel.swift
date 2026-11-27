@@ -135,6 +135,10 @@ final class AppModel: ObservableObject {
     /// A request to show the main window. Set by the app delegate and the
     /// auto-attach run; `MenuBarLabel` opens the window and clears it.
     @Published var wantsMainWindow = false
+    /// Whether that request is someone's launch or reopen, which takes the
+    /// focus the way any app's does. The auto-attach run's does not: it ends
+    /// at a moment nobody chose, perhaps mid-sentence in another app.
+    var mainWindowTakesFocus = false
     /// Marked targets the login-time run could not attach, by target id. Set
     /// when the run ends; cleared for a target once it attaches by any path, or
     /// when the user removes it or unchecks it.
