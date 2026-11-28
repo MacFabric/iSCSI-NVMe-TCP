@@ -365,7 +365,7 @@ says so at debug level, and logs an error if it found no button.
 | Check (59.7) | Expected | Result |
 |---|---|---|
 | In the drop-down: the window item, Settings…, Check for Updates…, Show, the setup banner | the drop-down closes and the item's destination comes up; the menu bar item is no longer highlighted, and one click opens it again | pass by eye (the user), 59.7; but see below |
-| In the drop-down: Attach, Eject, Detach All | the drop-down stays open, with the row's progress in it | not run |
+| In the drop-down: Attach, Eject, Detach All | the drop-down stays open, with the row's progress in it | pass by eye (the user), 59.8 |
 
 On 59.7, with Show in Dock off, the `dock` log said `menu bar still not ours
 after reactivating` every time a window opened from the drop-down. A screenshot
@@ -403,16 +403,58 @@ The 59.6 table, run on 59.8 with Show in Dock off, failed in three places:
   `canBecomeMain`. A debug line on didMiniaturize records what that test
   says.
 - **Escape did nothing** with the drop-down open, the icon off and no
-  window. Finder stayed the front app throughout. 59.9 closes the drop-down on
+  window, when Finder stayed the front app throughout. It did nothing either
+  with the icon on and the main window in front. 59.9 closes the drop-down on
   any Escape that reaches the app, and logs at debug level, on each
   opening, whether the drop-down was key.
 
 | Check (59.9) | Expected | Result |
 |---|---|---|
-| Show in Dock off, then on: launch from the Dock tile, and with `open -a` over SSH | the window in front with the focus and the app's menus | not run |
-| Show in Dock off, window open: minimize it, then click the Dock tile | the icon stays, the window goes into the Dock and comes back; `minimized:` in the `dock` log | not run |
-| Show in Dock off, the app running with no window: click the kept Dock tile | the window comes up with the focus; `reopen, visible windows: no` in the `autoattach` log | not run |
-| The drop-down open: Escape, with no window open and with the window in front | it closes both times (`closed by Escape`); the `opened:` line says whether it was key | not run |
+| Show in Dock off, then on: launch from the Dock tile, and with `open -a` over SSH | the window in front with the focus and the app's menus | pass, 59.9: by eye (the user) from the Dock tile, and over SSH by screenshot and `lsappinfo front`, on and off. The menus failed once with the icon off, on 11-27, and worked on 11-28: see below |
+| Show in Dock off, window open: minimize it, then click the Dock tile | the icon stays, the window goes into the Dock and comes back; `minimized:` in the `dock` log | pass by eye (the user), 59.9; the log said `minimized: AppKitWindow, isMiniaturized yes, canBecomeMain no` |
+| Show in Dock off, the app running with no window: click the kept Dock tile | the window comes up with the focus; `reopen, visible windows: no` in the `autoattach` log | pass by eye (the user), 59.9, with that line logged |
+| The drop-down open: Escape, with no window open and with the window in front | it closes both times (`closed by Escape`); the `opened:` line says whether it was key | pass by eye (the user), 59.9, 11-28: `opened: key yes, app active yes` both times, then `closed by Escape: gone`. With no window, clicking the item makes the app active. On 11-27 the drop-down did not open at all (below) |
+
+One process on 59.9 went wrong: the one the user launched from the Dock tile
+with Show in Dock off on 2026-11-27.
+
+- **The app's menus were in the menu bar, but clicking them did nothing.**
+  ⌘, still opened Settings.
+- **The drop-down did not appear.** By then the window was closed and the
+  app was `.accessory` again. CGWindowList on the VM placed the drop-down's
+  window (layer 101, 300 × 214) at x 1097, y −979. That is exactly one
+  screen height (1011) above where it belongs, y 32. Control Center hosted
+  the item itself where it should be, at x 1370, y 0. No `opened:` line was
+  logged, since the window was never on screen.
+
+WindowServer logged that launch the same way as the one with the icon on a
+minute earlier. Each began with one refused request to come to the front,
+while no window was open ("activation count being 0" off, "presents 0
+windows" on). Then, under 0.2 s later, the app came to the front and
+WindowServer logged "acquiring menu bar" for its window. So whatever
+differed was inside the app.
+
+On 11-28 the same build did not repeat it. A launch from the tile with the
+icon on, then one with it off, both had working menus. Both drop-downs
+opened in place, at x 1100, y 32. In the broken process, switching to
+Finder and back changed nothing, while `menuBarOwningApplication` (probed
+over SSH, `NSWorkspace`) named the app as the menu bar's owner. That check
+cannot see this fault. This was also the check whose readings misled 59.7.
+
+What sets the broken session apart is the display. Every process launched on
+the VM in that session logged SkyLight's `display 0 had unexpectedly empty
+bounds`, with a "mitigation", including 59.8's, System Settings and Safari.
+That process then logged `Invalid display 0x00000000` about every 17 ms
+while it drew. No process launched on 11-28 logged either. The VM's log has
+the same message in bursts on 11-21, 22, 23 and 25. A screen whose height
+read as zero when something was cached would put a conversion between
+coordinate systems off by exactly one screen height. But the 59.8 process
+from that session opened its drop-down fine, so the display state may not
+be the whole cause. The forced activation that 59.9 added, which comes in
+the same turn as the change from UIElement to `.regular` with the icon off,
+may be the other half. Unresolved. If it comes back, compare the drop-down's
+frame with the screens' and look for the SkyLight message at the process's
+launch.
 
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped
@@ -437,14 +479,20 @@ kept, a daemon login and I/O) and the rate and gap rules by
 | Check | Expected | Result |
 |---|---|---|
 | Sessions open, `encrypted-test` attached, a file copied to the volume | the chart moves in both directions; the side panel's totals and rates follow | works, as the user reported it, 59.3 |
-| The panel's totals against `nettop -P -L 1 -p iscsid` | the two agree, give or take the bytes in flight between samples | not run |
-| The chart moving, then in turn: another pane, the window minimized, ⌘H, the window covered by another, on another Space, closed | `chart off screen, sampling only` each time, and `chart on screen, drawing` on coming back, with the minutes in between drawn at once | not run |
-| A window covering only part of the Sessions window | no `off screen` line: the chart keeps moving | not run |
+| The panel's totals against `nettop -P -L 1 -p iscsid` | the two agree, give or take the bytes in flight between samples | pass, 59.8: with the traffic stopped, 630.3 MB and 378.7 MB in and out against 625.2 MB and 377.5 MB; after the run below, 11.31 GB and 6.63 GB against 11,305,364,904 and 6,630,694,796 bytes, the same growth on both sides. The first gap is probably the closed connections of three earlier attaches, which the daemon's totals include and `nettop`'s process row seems not to |
+| The chart moving, then in turn: another pane, the window minimized, ⌘H, the window covered by another, on another Space, closed | `chart off screen, sampling only` each time, and `chart on screen, drawing` on coming back, with the minutes in between drawn at once | pass, 59.8: the user, and an off and on pair in the log for each, with Show in Dock on. Restoring from the Dock animated oddly; one extra pair 1.2 s long came just after it |
+| A window covering only part of the Sessions window | no `off screen` line: the chart keeps moving | pass, 59.8 |
 
 The log lines are the app's, at debug level:
 `/usr/bin/log stream --info --debug --predicate 'subsystem == "me.herko.iSCSIInitiator.app" AND category == "traffic"'`.
 Sampling goes on while the chart is off screen, so coming back shows the
 whole span and not a blank one.
+
+The traffic for the 59.8 run came from `perl` on the VM: 146 passes of a
+32 MiB write (`F_NOCACHE`, then `F_FULLFSYNC`) to the attached volume, an
+uncached read back, and a delete. That is 4.9 GB each way, and it moved
+6.25 GB out and 10.68 GB in: reads fetched more than twice what was asked
+for. Not looked into; the chunk cache's read-around is the first suspect.
 
 ## Fuzzing
 
