@@ -459,7 +459,7 @@ for that line and for the SkyLight message at the process's launch.
 
 | Check (59.10) | Expected | Result |
 |---|---|---|
-| The drop-down, with the window open and with none | it opens in place; no `placed off every screen` error in the `menubar` log | not run |
+| The drop-down, with the window open and with none | it opens in place; no `placed off every screen` error in the `menubar` log | pass, 59.10, 11-28: under the item both times (the user), at x 1100, y 32 in CGWindowList, with `opened:` logged each time and no error |
 
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped
