@@ -349,7 +349,7 @@ only when Settings closes. The second row above no longer describes it. Watch
 |---|---|---|
 | Show in Dock on (or unset), launch by hand | the icon a moment after launch, never before; the app's menus with the window in front | icon pass, 59.8 (`open` over SSH: UIElement at 0.04 s, Foreground at 0.16 s); the window not in front, see below |
 | Show in Dock off, launch by hand | no icon during launch; the icon and the app's menus arrive with the window | icon pass, 59.8 (UIElement until `a window is opening`, Foreground 0.04 s later); the window not in front, from the Dock tile (the user) or over SSH, see below |
-| Show in Dock off, login launch | no icon and no window | not run |
+| Show in Dock off, login launch | no icon and no window | pass, 59.9, 11-28: no icon, no window, the menu bar item there and working (the user); the log says `launched as a login item` and no policy change, and `lsappinfo` says UIElement |
 | Show in Dock off, the menu bar item's drop-down opened, nothing else | no icon | pass by eye (the user), 59.8; but Escape did not close it, see below |
 | Show in Dock off: close the window; open Settings from the drop-down; close it; open the window from the drop-down | the icon and menus go with the last window and come back with the next, the menu bar the app's each time (59.6 and 59.7 logged `menu bar claimed` or `still not ours` here; since 59.8 there is no such line) | pass by eye (the user), 59.8, and the `dock` log agrees |
 | Show in Dock off, window open: minimize it, then ⌘H | the icon stays both times, and brings the window back | ⌘H pass, minimize **fail** (the user), 59.8: see below |
@@ -452,9 +452,14 @@ coordinate systems off by exactly one screen height. But the 59.8 process
 from that session opened its drop-down fine, so the display state may not
 be the whole cause. The forced activation that 59.9 added, which comes in
 the same turn as the change from UIElement to `.regular` with the icon off,
-may be the other half. Unresolved. If it comes back, compare the drop-down's
-frame with the screens' and look for the SkyLight message at the process's
-launch.
+may be the other half. Unresolved. Since 59.10 the `menubar` log has an error,
+`drop-down placed off every screen`, giving the window's frame, the
+screens' frames and the status item window's frame. If it comes back, look
+for that line and for the SkyLight message at the process's launch.
+
+| Check (59.10) | Expected | Result |
+|---|---|---|
+| The drop-down, with the window open and with none | it opens in place; no `placed off every screen` error in the `menubar` log | not run |
 
 An install does not reload the tile plug-in: the Dock's plug-in host
 (`com.apple.dock.external.extra.arm64`) keeps the old bundle's code mapped

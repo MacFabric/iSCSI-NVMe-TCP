@@ -12,7 +12,9 @@
 //  losing focus, so the first kind has to close it: `MenuBarWindow`. Escape
 //  did nothing on 59.8, with the Dock icon off and no window open; since
 //  59.9 `MenuBarWindow` closes it on Escape whenever the key press reaches
-//  this app, and logs whether the window was key when it opened.
+//  this app, and logs whether the window was key when it opened. It also
+//  logs an error if the window is placed off every screen, which happened
+//  once (see `checkPlacement`).
 //
 
 import AppKit
@@ -177,22 +179,35 @@ enum MenuBarWindow {
         didSet { if let window, window !== oldValue { watch(window) } }
     }
 
-    private static var shownObserver: (any NSObjectProtocol)?
+    private static var windowObservers: [any NSObjectProtocol] = []
     private static var escapeMonitor: Any?
+    /// The last frame `checkPlacement` reported, so a drop-down that keeps
+    /// opening in the same wrong place is logged once.
+    private static var reportedFrame: NSRect?
 
     /// Escape closes a menu and Control Center, so it closes this too. A
     /// local monitor hears it only when the key press comes to this app,
     /// which needs the drop-down to be key: hence the debug line on each
     /// opening, to say whether it was.
     private static func watch(_ window: NSWindow) {
-        if let shownObserver { NotificationCenter.default.removeObserver(shownObserver) }
-        shownObserver = NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        windowObservers.forEach { center.removeObserver($0) }
+        windowObservers = [center.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
+                checkPlacement()
                 guard let window = MenuBarWindow.window, window.occlusionState.contains(.visible) else { return }
                 menuLog.debug("opened: key \(window.isKeyWindow ? "yes" : "no", privacy: .public), app active \(NSApp.isActive ? "yes" : "no", privacy: .public)")
             }
+        }]
+        // A window placed off every screen never becomes visible, so the
+        // occlusion change alone may not come: these do when it is placed.
+        for name in [NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification,
+                     NSWindow.didBecomeKeyNotification] {
+            windowObservers.append(center.addObserver(forName: name, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { checkPlacement() }
+            })
         }
         guard escapeMonitor == nil else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -205,6 +220,26 @@ enum MenuBarWindow {
             }
             return closed ? nil : event
         }
+    }
+
+    /// Logs a drop-down placed where no screen is. On 59.9 (2026-11-27, the
+    /// 26.6 VM) one process put it exactly one screen height above the
+    /// display, so it never showed, and that process's menus took no clicks;
+    /// every app launched in that session had logged SkyLight's "display 0
+    /// had unexpectedly empty bounds" (docs/test-playbook.md). The status
+    /// item's own window says whether the item's geometry was wrong too.
+    private static func checkPlacement() {
+        guard let window, window.isVisible else { return }
+        let frame = window.frame
+        guard !NSScreen.screens.contains(where: { $0.frame.intersects(frame) }) else {
+            reportedFrame = nil
+            return
+        }
+        guard frame != reportedFrame else { return }
+        reportedFrame = frame
+        let screens = NSScreen.screens.map { NSStringFromRect($0.frame) }.joined(separator: ", ")
+        let item = statusButton?.window.map { NSStringFromRect($0.frame) } ?? "none"
+        menuLog.error("drop-down placed off every screen: frame \(NSStringFromRect(frame), privacy: .public), screens \(screens.isEmpty ? "none" : screens, privacy: .public), item window \(item, privacy: .public)")
     }
 
     static func close(reason: String = "an item that goes elsewhere") {
