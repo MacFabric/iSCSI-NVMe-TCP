@@ -34,7 +34,9 @@ public struct ToolbarActions: Equatable, Sendable {
             return tree.target(selection) == nil ? ToolbarActions() : ToolbarActions(attach: true)
         case .target:
             guard let node = tree.target(selection), !isBusy(node) else { return ToolbarActions() }
-            guard node.isAttached else { return ToolbarActions(attach: true) }
+            // Any layer of an attachment can be torn down; with no disk that is all.
+            guard let attachment = node.attachment else { return ToolbarActions(attach: true) }
+            guard node.isAttached, attachment.device != nil else { return ToolbarActions(detach: true) }
             return ToolbarActions(mount: node.volumes.contains { !$0.isMounted },
                                   unmount: node.volumes.contains { $0.isMounted },
                                   detach: true)
@@ -44,8 +46,7 @@ public struct ToolbarActions: Equatable, Sendable {
             else { return ToolbarActions() }
             return ToolbarActions(mount: !volume.isMounted, unmount: volume.isMounted, detach: true)
         case .orphan(let tag):
-            let attached = tree.orphans.contains { $0.tag == tag && $0.device != nil }
-            return ToolbarActions(detach: attached)
+            return ToolbarActions(detach: tree.orphans.contains { $0.tag == tag })
         }
     }
 }

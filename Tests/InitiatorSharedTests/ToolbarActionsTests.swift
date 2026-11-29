@@ -99,4 +99,15 @@ struct ToolbarActionsTests {
     @Test func noSelectionEnablesNothing() {
         #expect(Self.actions(nil, Self.tree()) == ToolbarActions())
     }
+
+    @Test func aHalfAttachedTargetOffersOnlyDetach() {
+        let t = Self.tree(Self.attachment(device: nil))
+        #expect(Self.actions(.target("t1"), t) == ToolbarActions(detach: true))
+    }
+
+    @Test func anOrphanWithNoDeviceCanBeDetached() {
+        let orphan = AttachmentSummary(tag: "o", targetID: "", title: "Old", device: nil)
+        let t = Self.tree(orphan: orphan)
+        #expect(Self.actions(.orphan(tag: "o"), t) == ToolbarActions(detach: true))
+    }
 }

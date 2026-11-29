@@ -141,4 +141,13 @@ struct SidebarTreeTests {
         #expect(tree.target(.target("t1")) != nil)
         #expect(tree.server(.server("s1")) != nil)
     }
+
+    @Test func aNameListedTwiceShowsOnce() {
+        let first = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: ["10.0.0.1:3260"])
+        let again = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: ["10.0.0.2:3260"])
+        let tree = Self.build(state: .offered([first, again]))
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows.count == 1)
+        #expect(rows[0].offered == first)
+    }
 }

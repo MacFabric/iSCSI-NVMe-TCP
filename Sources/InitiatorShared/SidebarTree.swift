@@ -162,7 +162,10 @@ public struct SidebarTree: Equatable, Sendable {
                     volumes: attached && attachment?.isRawDevice == false
                         ? attachment?.volumes ?? [] : [])
             }
-            for info in offeredList where !mine.contains(where: { $0.targetIQN == info.targetIQN }) {
+            var seen = Set<String>()
+            for info in offeredList
+            where !mine.contains(where: { $0.targetIQN == info.targetIQN })
+                && seen.insert(info.targetIQN).inserted {
                 let short = info.targetIQN.split(separator: ":", omittingEmptySubsequences: false)
                     .last.map(String.init) ?? info.targetIQN
                 rows.append(TargetNode(
