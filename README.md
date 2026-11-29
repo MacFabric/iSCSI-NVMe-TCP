@@ -36,7 +36,7 @@ case, I can't be held responsible for data loss. Test it before trusting it.
 
 ## Mandatory screenshot
 
-![Setup, in Settings](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/setup.jpg "Setup lives in Settings")
+![The main window](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/attach.jpg "The main window")
 
 ## AI warning
 
@@ -47,6 +47,8 @@ If vibe-coded projects scare you, please move on.
 ## Basic usage
 
 #### Setup
+
+![Setup, in Settings](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/setup.jpg "Setup lives in Settings")
 
 Drag the application to /Applications like any other Mac app. On first launch Settings will open on its Setup
 tab, showing any steps that need to be completed. It will come back by itself whenever something needs
