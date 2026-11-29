@@ -499,6 +499,293 @@ uncached read back, and a delete. That is 4.9 GB each way, and it moved
 6.25 GB out and 10.68 GB in: reads fetched more than twice what was asked
 for. Not looked into; the chunk cache's read-around is the first suspect.
 
+## The Disk Utility-style window (build 60, 2026-11-28)
+
+Build 60 replaced the four screens (Targets, Discover, Sessions, Setup) with
+one window in Disk Utility's manner: servers, targets and volumes in a
+sidebar outline, the selection's detail beside it, and Attach, Mount, Unmount
+and Detach in the toolbar. Servers are new and kept by the daemon, Setup is a
+tab in Settings, and the traffic chart has a floating window. A volume going
+away no longer detaches its disk by itself (CLAUDE.md, "Attached means the
+device exists").
+
+`swift test` covers the rules as pure functions: `SidebarTreeTests`,
+`ToolbarActionsTests`, `DiskVolumesTests` (diskutil's listings, `hdiutil`'s
+answer, what an unmount leads to), `ServerMembershipTests`,
+`SetupAutoOpenTests` and `ServerFormTests`, and the daemon's side in
+`ServerStoreTests`, `KeychainStoreTests` and `XPCServiceTests`. What follows
+is the app around them, and **none of it has been run**.
+
+The update, the old daemon and the first run go on the SIP-on VM; the rest
+can go on either, against a scratch target, with `iscsi-target-sim` on the
+VM for anything that stalls or forces. Watch:
+
+    /usr/bin/log stream --info --debug --predicate 'subsystem BEGINSWITH "me.herko.iSCSIInitiator"'
+
+The app's mount, unmount, eject and detach lines are category `attach`.
+
+**Updating, and the daemon**
+
+1. **Update over saved targets.** With 0.11.0 (build 59) installed, nothing
+   attached, and saved: an iSCSI target with CHAP, an NVMe/TCP namespace, two
+   targets at one address and one at another. Install build 60 over it,
+   Reinstall the background service when Setup asks, open the window.
+   *Expected:* every target is there, under one server per protocol and
+   address, each server named by its address; `users/<uid>/servers.json`
+   beside `targets.json`, 0600; each target attaches without its secret
+   typed again, at the mount point it had (`mount | grep
+   me.herko.iSCSIInitiator`); nothing under Other Attached Disks; no
+   older-service banner, not even for a moment at launch. A server whose
+   device wants discovery credentials has the warning mark until they are
+   entered in Edit Server, and its targets attach regardless. Once more from
+   0.10.x. *Not yet run.*
+2. **The new app against the old daemon.** As 1, but look before Reinstall.
+   *Expected:* Setup opens by itself, its background-service step asking for
+   a reinstall; the window says "Setup needs attention" (the older-service
+   banner needs setup ready, so it does not show here); the servers are there,
+   grouped from the saved targets; Add Server, Edit Server and Attach are
+   disabled. The daemon's log shows no dropped connection and no logout. After
+   Reinstall, without a relaunch, servers become editable and the first
+   listing writes `servers.json`. *Not yet run.*
+3. **What `hdiutil` says with nothing attached.** With no disk image attached
+   at all: `hdiutil info -plist | plutil -p -`. *Expected:* a dictionary;
+   record whether it has an empty `images` array or no `images` key. The app
+   reads both as "not attached" and only an unreadable answer as no answer
+   (`UnmountOutcome.imageListed`), so neither breaks anything; this settles
+   which one the code meets. *Not yet run.*
+
+**Mount and unmount**
+
+4. **Unmount, then Mount.** Attach a one-volume target, Unmount it from the
+   toolbar, wait 10 s, Mount it. *Expected:* after Unmount the volume row is
+   gray, the target stays in normal type with its ⏏, and the disk and session
+   stay (`diskutil list`, the Connection group) well past 3 s, with no "was
+   gone by the look" line; the menu bar's icon and drop-down still show it
+   attached; the update guard still counts it (step 4 of the update-postpone
+   rule below, with every volume unmounted). After Mount the row is normal
+   and the log says `remounted … with noatime`. *Not yet run.*
+5. **Mount and Unmount on a target.** Attach a target with two volumes (two
+   in one APFS container, or two partitions). Select the target. *Expected:*
+   Unmount unmounts both and Mount mounts both; with one unmounted, both are
+   enabled. A busy volume does not stop the other, and its alert is the one
+   shown. *Not yet run.*
+6. **A volume in use.** `cd` into the volume in Terminal, then Unmount.
+   *Expected:* "Unmounting “X”": "“X” is in use, so it was not unmounted.",
+   with the advice to quit the apps using it; the volume stays mounted. An
+   alert saying "macOS reported a problem with “X”: …" instead means
+   `diskutil`'s refusal has neither "dissent" nor "busy" in it, the English
+   words the app looks for: record its text. *Not yet run.*
+7. **A locked volume.** Add an encrypted APFS volume to a scratch disk in
+   Disk Utility. (a) With its password saved in the keychain: unmount, then
+   Mount. (b) With none saved: Mount. (c) Unlocked and mounted: Unmount.
+   *Expected:* (a) the keychain's one-time prompt, then unlocked and mounted;
+   (b) "“X” is encrypted and locked, and no password saved on this Mac
+   unlocks it.", with the Disk Utility advice, and nothing mounted; (c) the
+   row is locked again, since APFS relocks on unmount. The sidebar's lock and
+   the detail's "Encrypted and locked" follow each time. *Not yet run.*
+8. **Volumes mounted from outside.** Unmount a volume in the app and mount
+   it with `diskutil mount`; then erase a blank attached LUN in Disk Utility.
+   *Expected:* the first row turns normal by itself; the erased LUN's new
+   volume appears at the next refresh (⌘R, or coming to the front), not
+   before. Then erase an attached LUN whose volume is mounted, once with
+   `diskutil eraseDisk` and once in Disk Utility: the erase finishes and the
+   disk stays attached (`docs/open-questions.md` item 22). *Not yet run.*
+9. **The DiskImages2 engine.** On VM 27, with `defaults write
+   me.herko.iSCSIInitiator ImageAttachEngine diskimages2`: checks 4 to 7 and
+   10 again. *Expected:* the same results. *Not yet run.*
+
+**Finder's eject**
+
+10. **A one-volume disk.** Eject its volume in Finder, five times over.
+    *Expected:* each time the FSKit mount and the daemon session go and the
+    target turns gray. The `attach` log says which path ran: no second-look
+    line (gone at the first ask) or "was gone by the look 1.0 seconds" or
+    "3.0 seconds … ejected after all". Record which. *Not yet run.*
+11. **One volume of several.** On check 5's disk, eject one volume in
+    Finder; if Finder asks whether to eject that one or all of them, try
+    each. *Expected:* if the disk stays, only that row turns gray and the
+    disk and session stay; if Finder ejected the disk, everything goes as in
+    10. Either is right; record which Finder does, to close
+    `docs/open-questions.md` item 22a. *Not yet run.*
+12. **A raw device.** Attach an offered target with Attach as a Raw Device.
+    *Expected:* no volume rows under it and only Detach offered; the detail
+    shows `/dev/diskN` and `/dev/rdiskN`. Mount one of its volumes by hand,
+    then unmount or eject it in Finder: the disk and the FSKit mount stay,
+    and nothing is logged. *Not yet run.*
+
+**Detach**
+
+13. **Detach soon after an Unmount.** Unmount a volume and press Detach
+    within 3 s. *Expected:* one teardown in the log, and no "after a Finder
+    eject" detach after it. *Not yet run.*
+14. **A refused Detach during the second look.** Unmount one volume of a
+    several-volume disk; within 3 s, with Terminal `cd`'d into another of its
+    volumes, press Detach, go on past the eject question and answer Cancel to
+    Force Eject. *Expected:* nothing is forced — no "forcing the layers
+    beneath it" and no "was gone by the look … ejected after all" — and the
+    target stays listed with what is still up. A forced detach here is either
+    a look the Detach failed to cancel or `docs/open-questions.md` item 18a.
+    *Not yet run.*
+15. **A wedged target.** Attach a target from `iscsi-target-sim` on the VM,
+    then `printf 'fault stallcommands on\n' | nc -w 1 127.0.0.1 <control
+    port>`. Time `diskutil list -plist >/dev/null`, then Detach. *Expected:*
+    `diskutil list` answers (if it blocks, the volume list lags and the
+    window does not); Detach asks before ejecting the mounted volume, since a
+    listing that cannot be read must not look like nothing mounted, then ends
+    at Force Eject or "Detaching did not finish", as `docs/open-questions.md`
+    item 18 describes. Cancel leaves the row with what is up; `clear`, then
+    Detach again, cleans up. *Not yet run.*
+16. **A failed probe never detaches.** Not easily induced, so watch for it:
+    whenever the log says "hdiutil info gave no answer" or "diskutil could
+    not be read", the disk and session must still be up and the volume list
+    must not have emptied. *Not yet run.*
+17. **Readiness gates Attach alone.** Attach a target, then make setup not
+    ready without touching it: a copy of the app bundle in another folder,
+    which the other-copies step flags. *Expected:* the window's Setup banner;
+    Attach disabled on an unattached and on an offered target, and absent
+    from their context menus; Unmount, Mount and Detach still work on the
+    attached one, from the toolbar, the context menu and the sidebar's ⏏,
+    which always agree. Delete the copy and Clean up afterwards. *Not yet
+    run.*
+
+**Servers**
+
+18. **Add a server.** + → Add iSCSI Server…, at an unreachable address.
+    *Expected:* the sheet stays, with the failure inline in orange and Add
+    Anyway; Cancel, during the ask and after it, removes the server; Add
+    Anyway keeps it, with a warning mark whose tooltip is the reason. Closing
+    the window while the sheet is asking leaves it saved. At a reachable
+    address the sheet closes and the server is expanded and selected, with
+    its targets under it. The same from File → Add iSCSI Server… (⌘N) and
+    from the empty window's Add Server; the File items are disabled with the
+    window closed or a sheet open. Add Target Manually… opens the target
+    editor, and Edit… on a saved target opens it filled in. *Not yet run.*
+19. **Edit a server.** Edit Server with one of its targets attached.
+    *Expected:* Address and Port disabled, with "Detach its targets to change
+    the address or port." With nothing attached, give it another name for
+    the same NAS: its targets move with it (host and port in `targets.json`)
+    and attach, at new mount points. Give it another saved server's address:
+    "“X” is already saved at this address.", and nothing is written. After a
+    Save the server is asked again. *Not yet run.*
+20. **Remove a server.** Remove Server… with 0, 1 and 3 saved targets, and
+    with one attached. *Expected:* the confirmation names the targets, its
+    button reading "Remove Server", "Remove Server and Its Target" and
+    "Remove Server and 3 Targets"; afterwards the targets are gone from
+    `targets.json`, and their secrets and the server's from the System
+    keychain (services `me.herko.iSCSIInitiator.chap.<uid>` and
+    `me.herko.iSCSIInitiator.chap.<uid>.discovery`). With one attached,
+    Remove Server… is disabled with its reason. *Not yet run.*
+21. **An offered target.** Select a target the server offers and nothing has
+    saved. *Expected:* the detail says it is not saved here. Attach saves it
+    with the server's network and sign-in and attaches it, and the selection
+    moves to the saved row. Edit… opens the editor with the server's
+    address, the IQN, LUN 0 (NSID 1 for NVMe) and the server's interface,
+    the protocol shown and not offered, and keeps its fields while the window
+    redraws behind it (an attach elsewhere finishing, a Finder eject). Saved
+    with no CHAP user typed it takes the server's, and the next attach
+    authenticates; saved after its address was changed to another host, it
+    is a plain target. *Not yet run.*
+22. **Use These Credentials.** A target saved with another CHAP user than
+    its server's. *Expected:* the detail names both users; Use These
+    Credentials saves it with the server's, and it attaches. *Not yet run.*
+23. **When servers are asked.** Watch the daemon's log. *Expected:* opening
+    the window asks every server once; coming to the front asks none;
+    expanding a server never asked asks it, with a spinner, then its targets;
+    ⌘R and a server's Refresh ask again, keeping the offered rows, the
+    selection and any "no longer lists" mark until the answer lands; two
+    Refreshes in quick succession end on the later answer. *Not yet run.*
+24. **A failed server list.** On the SIP-off VM, make `listServers` fail
+    against a current daemon. One way, untried: `sudo chflags uchg` on
+    `servers.json`, then Add Target Manually… at an address no server has,
+    so the listing has a server to write and cannot. *Expected:* an alert
+    "Reading your servers"; no older-service banner; the servers listed
+    before stay; Add Server stays enabled. `sudo chflags nouchg` afterwards.
+    *Not yet run.*
+
+**The window**
+
+25. **Selection.** Click a server, a target with volumes, one without, a
+    volume and an orphan. *Expected:* each is selected and shows its detail
+    (a target with volumes is a disclosure row, the likeliest to fail); arrow
+    keys move the selection; Detach with a volume selected leaves its target
+    selected; removing the selected target clears the selection. *Not yet
+    run.*
+26. **Disclosure.** *Expected:* with nothing stored yet every server is
+    expanded; a collapsed server stays collapsed after a relaunch; a target
+    just attached shows its volumes. *Not yet run.*
+27. **Rows.** *Expected:* unattached targets and unmounted volumes gray, and
+    normal once attached or mounted, with VoiceOver reading "attached" or
+    "not attached", "mounted" or "not mounted"; a spinner while busy; the
+    warning mark with its tooltip for an auto-attach failure and for a server
+    that could not be asked; the lock on a locked volume; ⏏ on an attached, a
+    half-attached (an FSKit mount with no device) and an orphan row. *Not yet
+    run.*
+28. **Context menus.** *Expected:* server: Refresh, Edit Server…, Remove
+    Server…; saved target: the actions that apply, Reveal in Finder only with
+    something mounted, Edit…, Remove… (disabled while busy); offered target:
+    Attach, Attach as a Raw Device, Edit…; volume: Mount or Unmount, Reveal
+    in Finder; orphan: Detach. *Not yet run.*
+29. **Confirmations.** *Expected:* Remove… in its mounted wording when
+    attached; the eject question from the toolbar's Detach and from the
+    sidebar's ⏏ while a volume is mounted; Force Eject when one is in use.
+    *Not yet run.*
+30. **Detail panes.** *Expected:* server: what it offers, or why it could not
+    be asked with Retry, and this Mac's IQN or host NQN with Copy; target:
+    the state line in each state, the capacity box, the grid, each warning,
+    and the Connection group collapsed, with "recovered N×" on its label;
+    volume: the used and free bar and figures, for APFS and for ExFAT (whose
+    format still shows), and no size while unmounted; orphan: its facts and
+    Detach. *Not yet run.*
+31. **Layout.** The window at its 760 × 480 minimum in English, Spanish and
+    Chinese, and the sidebar at 200, 260 and 360 pt. *Expected:* the four
+    actions at the leading edge after the sidebar button, each with its icon
+    and title, and Traffic at the trailing edge, none in an overflow »; the
+    title hidden, which is worth comparing with Disk Utility; the banner under
+    the toolbar; the bottom button bars never over content. *Not yet run.*
+
+**Setup in Settings**
+
+32. **First run.** On the SIP-on VM with nothing installed before, launch
+    the app by hand. *Expected:* the window, then, once the first check has
+    finished and not before, Settings on its Setup tab, once, in front of the
+    window and with the focus; "Setup needs attention" in the window after
+    that check, not during it. *Not yet run.*
+33. **Every way the window opens.** With setup not ready: a Dock reopen with
+    no window; the drop-down's "iSCSI/NVMe/TCP Initiator…" with the window
+    closed; an attach-at-login run that ends with failures, with the menu bar
+    item shown and hidden. *Expected:* Setup opens with the window once each
+    time, and in the login case neither takes the focus from the app in
+    front; with the window open, the drop-down's item opens nothing new.
+    Close Setup, switch apps and come back: it does not reopen. Close the
+    window and open it again: it does. With setup ready, a silent login
+    launch opens nothing. *Not yet run.*
+34. **The Setup tab.** *Expected:* the banner's Open Setup moves a Settings
+    window open on General to Setup; the drop-down's "Finish setting up",
+    with no window and the Dock icon off, brings up the icon and Settings on
+    Setup; Settings resizes between General (480 wide) and Setup (580 ×
+    600), and Setup scrolls with Diagnostics open; after an auto-open, ⌘,
+    opens on Setup, the tab last shown (record whether that reads as wrong).
+    Settings coming up behind the window points at its opening from
+    `onAppear`. *Not yet run.*
+35. **Uninstall from Settings.** Remove iSCSI/NVMe/TCP Initiator… on the
+    Setup tab, through to Move App to Trash. *Expected:* the sheet on the
+    Settings window closes and the app quits; `servers.json` and the
+    discovery secrets go with everything else of this account's. *Not yet
+    run.*
+
+**The traffic window**
+
+36. **Opening it.** From the toolbar, Window → Traffic (⌘⇧T) and the
+    drop-down. *Expected:* a small window floating above other apps',
+    without taking the keyboard from the app in front; not opened at launch
+    and not restored after a relaunch. With the chart off in Settings it says
+    so, and Open Settings… opens General. *Not yet run.*
+37. **With the Dock icon off.** Show in Dock off, the main window closed,
+    Traffic from the drop-down. *Expected:* the Dock icon comes with the
+    traffic window alone and goes when it closes (`dock` log); the chart
+    samples only while the window is visible (`traffic` log: off screen when
+    covered, minimized or closed). *Not yet run.*
+
 ## Fuzzing
 
 Now in each engine's repository: iSCSIKit's `scripts/fuzz.sh` builds
