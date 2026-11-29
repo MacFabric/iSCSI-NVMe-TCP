@@ -58,6 +58,25 @@ public actor ServerStore {
         return incoming
     }
 
+    /// `save`, refusing an edit that would make a stored server the same
+    /// server as a different stored one: `save` would fuse them under the
+    /// other's id, and this one's discovery secret would stay in the keychain
+    /// under an id nothing names. Checked in the same actor turn as the
+    /// write, so nothing saved meanwhile can slip between them. A record
+    /// whose id is not stored is not an edit, and still takes the id of the
+    /// server it matches.
+    @discardableResult
+    public func saveRefusingMerge(_ record: ServerRecord) throws -> ServerRecord {
+        let records = all()
+        if records.contains(where: { $0.id == record.id }),
+           let other = records.first(where: {
+               $0.id != record.id && ServerMembership.isSameServer($0, record)
+           }) {
+            throw ServerConfigurationError.sameAsAnother(other.title)
+        }
+        return try save(record)
+    }
+
     /// Adds a server for every target none owns. Writes only when it added one.
     @discardableResult
     public func ensureServers(for targets: [TargetRecord]) throws -> [ServerRecord] {
@@ -131,5 +150,47 @@ public enum ServerRemovalError: Error, LocalizedError, Equatable {
     case changed
     public var errorDescription: String? {
         "Server configuration changed. Refresh and retry."
+    }
+}
+
+/// Why the daemon refused a call naming a saved server.
+public enum ServerConfigurationError: Error, LocalizedError, Equatable {
+    /// No saved server has the id the call named.
+    case unknownServer
+    /// An edit would make a saved server the same server as this other one.
+    case sameAsAnother(String)
+    /// The target is not at the server's address, or speaks the other protocol.
+    case notOnServer(target: String, server: String)
+    /// The server names a discovery CHAP user and the keychain has no secret for it.
+    case secretMissing(user: String, server: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownServer:
+            return "This server is no longer saved."
+        case .sameAsAnother(let other):
+            return "“\(other)” is already saved with this address and port."
+        case .notOnServer(let target, let server):
+            return "“\(target)” is not at the address of “\(server)”."
+        case .secretMissing(let user, let server):
+            return "“\(server)” is set to authenticate as “\(user)”, but no CHAP "
+                 + "secret is saved for it."
+        }
+    }
+
+    public var recoverySuggestion: String? {
+        switch self {
+        case .unknownServer:
+            return "Refresh and retry."
+        case .sameAsAnother:
+            return "Edit or remove that server instead. Two saved servers cannot "
+                 + "share an address."
+        case .notOnServer:
+            return "Save it under the server it belongs to."
+        case .secretMissing:
+            return "Edit the server and enter its CHAP secret. Asking without one "
+                 + "would mean asking with no authentication at all, which is not "
+                 + "what the server is configured for."
+        }
     }
 }

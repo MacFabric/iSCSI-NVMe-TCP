@@ -119,6 +119,32 @@ struct InterfaceBindingXPCTests {
         #expect(log.all == [nil])
     }
 
+    /// Asking a saved server takes the pin from its record, like login, and
+    /// a record with no fallback saved is strict.
+    @Test("discovering a saved server pins to the server's interface")
+    func discoverServerUsesRecordBinding() async throws {
+        for (fallback, expected) in [(true as Bool?, true), (nil, false)] {
+            let (core, log, harnesses) = makeSpyCore()
+            defer { harnesses.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: try await makeStore())
+            let server = ServerRecord(id: UUID().uuidString, host: "nas", port: 3260,
+                                      isNVMe: false, networkInterface: "en18",
+                                      interfaceFallback: fallback)
+            let (_, saveError) = await withCheckedContinuation { c in
+                service.saveServer((try? JSONEncoder().encode(server)) ?? Data()) {
+                    c.resume(returning: ($0, $1))
+                }
+            }
+            #expect(saveError == nil)
+            let (data, error) = await withCheckedContinuation { c in
+                service.discoverServer(id: server.id) { c.resume(returning: ($0, $1)) }
+            }
+            #expect(error == nil)
+            #expect(data != nil)
+            #expect(log.all == [InterfaceBinding(name: "en18", fallback: expected)])
+        }
+    }
+
     @Test("NVMe discovery pins to the interface it is given")
     func discoverSubsystemsUsesParameters() async throws {
         let (core, log, harnesses) = makeSpyCore()

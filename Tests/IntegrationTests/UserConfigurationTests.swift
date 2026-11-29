@@ -22,12 +22,14 @@ let testOwner: uid_t = 501
 
 extension ISCSIXPCService {
     /// For tests about anything but accounts: `testOwner`, with no legacy file
-    /// to adopt and `targets` supplied by the test.
-    convenience init(core: DaemonCore, targets: TargetStore) {
+    /// to adopt and `targets` supplied by the test. `servers`, when the test
+    /// does not supply one, is a fresh file of its own.
+    convenience init(core: DaemonCore, targets: TargetStore, servers: ServerStore? = nil) {
         let root = ConfigurationRoot(url: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true))
         self.init(core: core, account: root.account(testOwner),
-                  adoption: LegacyConfigurationAdoption(root: root), targets: targets)
+                  adoption: LegacyConfigurationAdoption(root: root),
+                  targets: targets, servers: servers)
     }
 }
 

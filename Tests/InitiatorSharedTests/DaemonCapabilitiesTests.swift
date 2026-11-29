@@ -35,4 +35,27 @@ struct DaemonCapabilitiesTests {
         #expect(!DaemonCapabilities.answersLocalCache(info("0.7.1", "forty")))
         #expect(!DaemonCapabilities.answersLocalCache(nil))
     }
+
+    /// A test build is numbered `N.k` (scripts/test-build.sh), and is the code
+    /// of build N.
+    @Test func localCacheAcceptsADottedBuild() {
+        #expect(DaemonCapabilities.answersLocalCache(info("0.11.0", "59.10")))
+    }
+
+    @Test func serversNeedBuild60() {
+        #expect(!DaemonCapabilities.answersServers(nil))
+        #expect(!DaemonCapabilities.answersServers(info("0.11.0", "59")))
+        #expect(!DaemonCapabilities.answersServers(info("0.11.0", "59.10")))
+        #expect(DaemonCapabilities.answersServers(info("0.12.0", "60")))
+        #expect(DaemonCapabilities.answersServers(info("0.12.0", "60.3")))
+        #expect(DaemonCapabilities.answersServers(info("dev", "")))
+    }
+
+    @Test func theLeadingBuildNumberIsWhatComesBeforeTheFirstDot() {
+        #expect(DaemonCapabilities.leadingBuildNumber("60") == 60)
+        #expect(DaemonCapabilities.leadingBuildNumber("60.3") == 60)
+        #expect(DaemonCapabilities.leadingBuildNumber("dev") == nil)
+        #expect(DaemonCapabilities.leadingBuildNumber("") == nil)
+        #expect(DaemonCapabilities.leadingBuildNumber(".3") == nil)
+    }
 }

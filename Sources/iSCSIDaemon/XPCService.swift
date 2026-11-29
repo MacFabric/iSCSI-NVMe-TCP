@@ -20,13 +20,22 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     private let account: UserConfiguration
     private let adoption: LegacyConfigurationAdoption
     private let store: TargetStore
+    private let serverStore: ServerStore
 
-    /// This account's targets. Reading this or `owner` runs any pending
-    /// adoption first, so every path to configuration or a secret sees it
-    /// finished, and only once a call has passed the code-signing requirement.
+    /// This account's targets. Reading this, `servers` or `owner` runs any
+    /// pending adoption first, so every path to configuration or a secret
+    /// sees it finished, and only once a call has passed the code-signing
+    /// requirement.
     private var targets: TargetStore {
         adoption.adoptIfNeeded(by: account.uid)
         return store
+    }
+
+    /// This account's servers. Adoption brings none, but the servers derive
+    /// from the targets it brings, so they are read only after it too.
+    private var servers: ServerStore {
+        adoption.adoptIfNeeded(by: account.uid)
+        return serverStore
     }
 
     /// Whose secrets this connection reaches.
@@ -52,11 +61,13 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public init(core: DaemonCore, account: UserConfiguration,
-                adoption: LegacyConfigurationAdoption, targets: TargetStore? = nil) {
+                adoption: LegacyConfigurationAdoption, targets: TargetStore? = nil,
+                servers: ServerStore? = nil) {
         self.core = core
         self.account = account
         self.adoption = adoption
         self.store = targets ?? TargetStore(url: account.targetsURL)
+        self.serverStore = servers ?? ServerStore(url: account.serversURL)
     }
 
     /// Local cache size per owned handle, resolved once at login (like
@@ -384,10 +395,25 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
             do {
                 let stored = try await targets.save(
                     JSONDecoder().decode(TargetRecord.self, from: record))
+                await self.ensureServers(after: stored)
                 box.value(try JSONEncoder().encode(stored), nil)
             } catch {
                 box.value(nil, ISCSIError.nsError(from: error, context: "Saving the target"))
             }
+        }
+    }
+
+    /// Every saved target has a server, so a target saved at a new address
+    /// gets one here. A failure is logged and the save still answered: the
+    /// target, which is what the caller asked for, is saved, and
+    /// `listServers` makes the same repair — and reports the same failure —
+    /// the next time it is asked.
+    private func ensureServers(after saved: TargetRecord) async {
+        let all = await targets.all()
+        do { try await servers.ensureServers(for: all) }
+        catch {
+            DaemonLog.error("saved \(saved.displayName) at \(saved.host):\(saved.port) "
+                            + "but could not add its server: \(error)")
         }
     }
 
@@ -455,14 +481,20 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     static func storeSecret(_ secret: String, for targetID: String, owner: uid_t,
                             kind: KeychainStore.Kind, context: String) -> Error? {
         do {
-            try KeychainStore.store(secret, for: targetID, owner: owner, kind: kind)
+            try storeVerified(secret, for: targetID, owner: owner, kind: kind)
+            return nil
         } catch {
             return ISCSIError.nsError(from: error, context: context)
         }
+    }
+
+    /// `storeSecret`'s store and read-back, throwing the cause unwrapped.
+    static func storeVerified(_ secret: String, for targetID: String, owner: uid_t,
+                              kind: KeychainStore.Kind) throws {
+        try KeychainStore.store(secret, for: targetID, owner: owner, kind: kind)
         guard KeychainStore.chapSecret(for: targetID, owner: owner, kind: kind) == secret else {
-            return ISCSIError.nsError(from: KeychainStore.StoreFailure.notPersisted, context: context)
+            throw KeychainStore.StoreFailure.notPersisted
         }
-        return nil
     }
 
     public func hasCHAPSecret(targetID: String, reply: @escaping (Bool) -> Void) {
@@ -624,24 +656,31 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     public func removeAllData(reply: @escaping (Error?) -> Void) {
         let box = SendableBox(reply)
         Task {
-            // Secrets first: the list of what to delete lives in the file we
-            // are about to remove — so the file stays while any secret does,
+            // Secrets first: the lists of what to delete live in the files we
+            // are about to remove — so the files stay while any secret does,
             // and running this again can finish the job.
             var refused: [String] = []
             for target in await targets.all() {
                 do { try KeychainStore.deleteAllSecrets(for: target.id, owner: owner) }
                 catch { refused.append("\(target.displayName): \(error.localizedDescription)") }
             }
+            for server in await servers.all() {
+                do { try KeychainStore.deleteServerSecret(for: server.id, owner: owner) }
+                catch { refused.append("\(server.title): \(error.localizedDescription)") }
+            }
             guard refused.isEmpty else {
-                DaemonLog.error("removeAllData: kept the target list; the keychain refused "
-                                + refused.joined(separator: "; "))
+                DaemonLog.error("removeAllData: kept the target and server lists; the keychain "
+                                + "refused " + refused.joined(separator: "; "))
                 box.value(ISCSIError.nsError(
                     from: KeychainStore.StoreFailure.notRemoved(refused),
                     context: "Removing saved passwords"))
                 return
             }
             do {
+                // One directory holds both files; the server store's cache is
+                // dropped once it is gone.
                 try await targets.removeConfiguration { [account] in try account.remove() }
+                await servers.removeConfiguration()
                 DaemonLog.lifecycle("removeAllData: cleared \(account.directory.path)")
                 box.value(nil)
             } catch {
@@ -661,13 +700,321 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
             catch { box.value(nil, ISCSIError.nsError(from: error, context: "Listing sessions")) }
         }
     }
+
+    // MARK: - Servers
+
+    public func listServers(reply: @escaping (Data?, Error?) -> Void) {
+        let box = SendableBox(reply)
+        Task {
+            do {
+                // The whole migration: targets saved before servers existed
+                // get theirs on the first listing after the update.
+                let targets = await self.targets.all()
+                let servers = try await self.servers.ensureServers(for: targets)
+                box.value(try JSONEncoder().encode(servers), nil)
+            } catch {
+                box.value(nil, ISCSIError.nsError(from: error, context: "Reading saved servers"))
+            }
+        }
+    }
+
+    public func saveServer(_ data: Data, reply: @escaping (Data?, Error?) -> Void) {
+        let box = SendableBox(reply)
+        Task {
+            do {
+                let stored = try await save(JSONDecoder().decode(ServerRecord.self, from: data))
+                box.value(try JSONEncoder().encode(stored), nil)
+            } catch {
+                box.value(nil, ISCSIError.nsError(from: error, context: "Saving the server"))
+            }
+        }
+    }
+
+    /// Insert or update a server, and when an edit changes its address, move
+    /// its saved targets with it.
+    ///
+    /// Moving rewrites the targets' host and port, which changes their mount
+    /// points (`MountpointTag` hashes the portal), so it runs only with every
+    /// one of them reserved against login: a logged-in target refuses the
+    /// whole save before anything is written. The server is written before
+    /// its targets, and put back if they cannot follow. In the moment between
+    /// the two writes a listing can find the targets with no server and make
+    /// one at the old address, which is left empty; the other order would let
+    /// it make one at the new address, and this server's save would then be
+    /// refused as a merge.
+    private func save(_ record: ServerRecord) async throws -> ServerRecord {
+        let servers = self.servers
+        let targets = self.targets
+        guard let existing = await servers.all().first(where: { $0.id == record.id }),
+              !Self.isSameAddress(existing, record) else {
+            return try await servers.saveRefusingMerge(record)
+        }
+        let moving = await targets.all().filter { ServerMembership.owns(existing, $0) }
+        return try await withTargetRemovals(of: moving) {
+            // Reserving can wait seconds on a unit. What was read before must
+            // still hold, or the rewrite could move a target nothing reserved.
+            guard await servers.all().first(where: { $0.id == record.id }) == existing,
+                  await targets.all().filter({ ServerMembership.owns(existing, $0) }) == moving
+            else { throw ServerRemovalError.changed }
+
+            let stored = try await servers.saveRefusingMerge(record)
+            do {
+                let moved = try await targets.rewritePortal(of: existing, toHost: record.host,
+                                                            port: record.port)
+                DaemonLog.lifecycle("moved \(existing.title) from \(existing.host):\(existing.port) "
+                                    + "to \(record.host):\(record.port) with \(moved.count) "
+                                    + "saved target(s)")
+            } catch {
+                do { try await servers.saveRefusingMerge(existing) } catch let restore {
+                    DaemonLog.error("moving \(existing.title): its targets stayed at "
+                                    + "\(existing.host):\(existing.port), and putting the "
+                                    + "server back there failed: \(restore)")
+                }
+                throw error
+            }
+            return stored
+        }
+    }
+
+    /// Whether an edit leaves a server where its targets are. The host is
+    /// compared as `ServerMembership` compares it, so a change of case moves
+    /// nothing and leaves every mount point alone.
+    private static func isSameAddress(_ a: ServerRecord, _ b: ServerRecord) -> Bool {
+        a.port == b.port && a.host.caseInsensitiveCompare(b.host) == .orderedSame
+    }
+
+    public func deleteServerIfUnchanged(_ data: Data, reply: @escaping (Error?) -> Void) {
+        let box = SendableBox(reply)
+        Task {
+            do {
+                try await remove(JSONDecoder().decode(ServerRecord.self, from: data))
+                box.value(nil)
+            } catch {
+                box.value(ISCSIError.nsError(from: error, context: "Removing the server"))
+            }
+        }
+    }
+
+    /// The server, every target it owns, and all their secrets. Each target
+    /// goes as `remove(_:)` removes one, secrets before the record, and the
+    /// server last, its secret before it: a keychain refusal anywhere leaves
+    /// whatever names the refused secret in place, still under its server,
+    /// and calling this again finishes the job.
+    private func remove(_ expected: ServerRecord) async throws {
+        let servers = self.servers
+        let targets = self.targets
+        let owner = self.owner
+        guard await servers.all().first(where: { $0.id == expected.id }) == expected else {
+            throw ServerRemovalError.changed
+        }
+        let owned = await targets.all().filter { ServerMembership.owns(expected, $0) }
+        try await withTargetRemovals(of: owned) {
+            guard await targets.all().filter({ ServerMembership.owns(expected, $0) }) == owned
+            else { throw ServerRemovalError.changed }
+            for target in owned {
+                try await targets.delete(expected: target) {
+                    try KeychainStore.deleteAllSecrets(for: target.id, owner: owner)
+                }
+            }
+            try await servers.delete(expected: expected) {
+                try KeychainStore.deleteServerSecret(for: expected.id, owner: owner)
+            }
+        }
+    }
+
+    /// `core.withTargetRemoval` for every record at once: `operation` runs
+    /// only once all are reserved, and a refusal of any one releases those
+    /// already held, each by its own `defer` as the error unwinds.
+    ///
+    /// The core reserves a unit — the target name without case, and the LUN —
+    /// not a record, and a second reservation of a unit waits on the first
+    /// until it gives up as "in use". So each unit is reserved once, and units
+    /// are always taken in the same order, so that two calls whose units
+    /// overlap cannot each hold one the other is waiting for.
+    private func withTargetRemovals<T: Sendable>(
+        of records: [TargetRecord], operation: @Sendable () async throws -> T
+    ) async throws -> T {
+        let byUnit = Dictionary(records.map { (DaemonCore.UnitKey(targetIQN: $0.targetIQN,
+                                                                  lun: $0.lun), $0) },
+                                uniquingKeysWith: { first, _ in first })
+        let ordered = byUnit.sorted { ($0.key.name, $0.key.unit) < ($1.key.name, $1.key.unit) }
+            .map(\.value)
+        let result = OSAllocatedUnfairLock<T?>(initialState: nil)
+        try await Self.reserving(ordered[...], in: core) {
+            let value = try await operation()
+            result.withLock { $0 = value }
+        }
+        guard let value = result.withLock({ $0 }) else {
+            preconditionFailure("the reserved operation returned without a result")
+        }
+        return value
+    }
+
+    private static func reserving(_ records: ArraySlice<TargetRecord>, in core: DaemonCore,
+                                  operation: @Sendable () async throws -> Void) async throws {
+        guard let first = records.first else { return try await operation() }
+        try await core.withTargetRemoval(record: first) {
+            try await reserving(records.dropFirst(), in: core, operation: operation)
+        }
+    }
+
+    public func setServerCHAPSecret(serverID: String, secret: String,
+                                    reply: @escaping (Error?) -> Void) {
+        let box = SendableBox(reply)
+        let servers = self.servers
+        let owner = self.owner
+        Task {
+            let context = "Saving the server's CHAP secret"
+            // Only under a saved server: `removeAllData` finds server secrets
+            // through the list, so one filed under any other id would outlive
+            // uninstall.
+            guard await servers.all().contains(where: { $0.id == serverID }) else {
+                box.value(ISCSIError.nsError(from: ServerConfigurationError.unknownServer,
+                                             context: context))
+                return
+            }
+            do {
+                // Read back and compared, as `storeSecret` does for a target's.
+                try KeychainStore.storeServerSecret(secret, for: serverID, owner: owner)
+                guard try KeychainStore.serverSecret(for: serverID, owner: owner) == secret else {
+                    throw KeychainStore.StoreFailure.notPersisted
+                }
+                box.value(nil)
+            } catch {
+                box.value(ISCSIError.nsError(from: error, context: context))
+            }
+        }
+    }
+
+    public func deleteServerCHAPSecret(serverID: String, reply: @escaping (Error?) -> Void) {
+        do {
+            try KeychainStore.deleteServerSecret(for: serverID, owner: owner)
+            reply(nil)
+        } catch {
+            reply(ISCSIError.nsError(from: error, context: "Removing the server's CHAP secret"))
+        }
+    }
+
+    public func hasServerCHAPSecret(serverID: String, reply: @escaping (Bool) -> Void) {
+        let found: Bool
+        do {
+            found = try KeychainStore.serverSecret(for: serverID, owner: owner) != nil
+        } catch {
+            // The reply has no room for why, so the log keeps it. "No secret"
+            // sends the user to enter one, which is also the way out of this.
+            DaemonLog.auth("keychain read of the discovery secret for \(serverID): \(error)")
+            found = false
+        }
+        reply(found)
+    }
+
+    public func discoverServer(id: String, reply: @escaping (Data?, Error?) -> Void) {
+        let box = SendableBox(reply)
+        Task {
+            var context = "Discovering targets"
+            do {
+                guard let server = await servers.all().first(where: { $0.id == id }) else {
+                    throw ServerConfigurationError.unknownServer
+                }
+                let binding = InterfaceBinding.named(server.networkInterface,
+                                                     fallback: server.interfaceFallback ?? false)
+                let found: [DiscoveredTarget]
+                if server.isNVMe {
+                    context = "Discovering NVMe subsystems at \(server.host)"
+                    found = try await core.discoverSubsystems(host: server.host, port: server.port,
+                                                              binding: binding)
+                } else {
+                    context = "Discovering targets at \(server.host)"
+                    found = try await core.discover(host: server.host, port: server.port,
+                                                    chap: try discoveryCredentials(for: server),
+                                                    binding: binding)
+                }
+                let info = found.map {
+                    DiscoveredTargetInfo(targetIQN: $0.name, addresses: $0.addresses)
+                }
+                box.value(try JSONEncoder().encode(info), nil)
+            } catch {
+                box.value(nil, ISCSIError.nsError(from: error, context: context))
+            }
+        }
+    }
+
+    /// What a saved server presents for discovery, resolved as `credentials`
+    /// resolves a target's: no user is unauthenticated, as configured, and a
+    /// user whose secret is missing is refused rather than sent without one.
+    private func discoveryCredentials(for server: ServerRecord) throws -> CHAP.Credentials? {
+        guard let user = server.chapUser, !user.isEmpty else { return nil }
+        guard let secret = try KeychainStore.serverSecret(for: server.id, owner: owner) else {
+            throw ServerConfigurationError.secretMissing(user: user, server: server.title)
+        }
+        return try CHAP.Credentials.validated(name: user, secret: secret)
+    }
+
+    public func saveTarget(_ record: Data, fromServer serverID: String,
+                           reply: @escaping (Data?, Error?) -> Void) {
+        let box = SendableBox(reply)
+        Task {
+            do {
+                let stored = try await save(JSONDecoder().decode(TargetRecord.self, from: record),
+                                            fromServer: serverID)
+                box.value(try JSONEncoder().encode(stored), nil)
+            } catch {
+                box.value(nil, ISCSIError.nsError(from: error, context: "Saving the target"))
+            }
+        }
+    }
+
+    /// Save a target its server offered, giving a record with no CHAP user
+    /// the server's, and the server's secret with it, so that the client
+    /// never holds it.
+    ///
+    /// The server's secret is read before anything is written, so a missing
+    /// or refused one fails the save whole. Then the record, then the copy:
+    /// the record is how removal finds a secret, so a copy written first and
+    /// stranded by a failed save would wait under that id for whatever target
+    /// is saved with it next. This way round a failed copy leaves a target
+    /// naming a user with no secret saved, which login refuses with the way
+    /// out (`DaemonAuthError.secretMissing`), and the call says why.
+    private func save(_ record: TargetRecord, fromServer serverID: String) async throws
+        -> TargetRecord {
+        let owner = self.owner
+        guard let server = await servers.all().first(where: { $0.id == serverID }) else {
+            throw ServerConfigurationError.unknownServer
+        }
+        guard ServerMembership.owns(server, record) else {
+            throw ServerConfigurationError.notOnServer(target: record.displayName,
+                                                       server: server.title)
+        }
+        var incoming = record
+        var inherited: String?
+        // An empty user is no user: login treats it as unauthenticated.
+        if incoming.chapUser?.isEmpty ?? true, let user = server.chapUser, !user.isEmpty {
+            guard let secret = try KeychainStore.serverSecret(for: server.id, owner: owner) else {
+                throw ServerConfigurationError.secretMissing(user: user, server: server.title)
+            }
+            incoming.chapUser = user
+            inherited = secret
+        }
+        let stored = try await targets.save(incoming)
+        if let inherited {
+            try Self.storeVerified(inherited, for: stored.id, owner: owner, kind: .initiator)
+        }
+        return stored
+    }
 }
 
 /// XPC listener delegate that hands each connection an ISCSIXPCService.
 public final class ISCSIListenerDelegate: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let core: DaemonCore
     private let root: ConfigurationRoot
-    private let stores = OSAllocatedUnfairLock(initialState: [uid_t: TargetStore]())
+    /// One of each per account for the daemon's life, shared by every
+    /// connection from it, so that one actor serializes that account's
+    /// writes to each file.
+    private struct AccountStores {
+        let targets: TargetStore
+        let servers: ServerStore
+    }
+    private let stores = OSAllocatedUnfairLock(initialState: [uid_t: AccountStores]())
     private let adoption: LegacyConfigurationAdoption
 
     public init(core: DaemonCore, root: ConfigurationRoot = .system) {
@@ -686,15 +1033,17 @@ public final class ISCSIListenerDelegate: NSObject, NSXPCListenerDelegate, @unch
         // Reading it is all that happens here: anything with an effect waits
         // for a message that has passed the requirement above.
         let account = root.account(connection.effectiveUserIdentifier)
-        let store = stores.withLock { stores in
-            if let store = stores[account.uid] { return store }
-            let store = TargetStore(url: account.targetsURL)
-            stores[account.uid] = store
-            return store
+        let mine = stores.withLock { stores in
+            if let existing = stores[account.uid] { return existing }
+            let made = AccountStores(targets: TargetStore(url: account.targetsURL),
+                                     servers: ServerStore(url: account.serversURL))
+            stores[account.uid] = made
+            return made
         }
         let service = ISCSIXPCService(core: core,
                                       account: account,
-                                      adoption: adoption, targets: store)
+                                      adoption: adoption,
+                                      targets: mine.targets, servers: mine.servers)
         connection.exportedInterface = iface
         connection.exportedObject = service
         // A dead peer surfaces here as invalidation; release its sessions so a

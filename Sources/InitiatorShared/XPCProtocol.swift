@@ -163,10 +163,62 @@ import Foundation
                    interfaceName: String?, interfaceFallback: Bool,
                    reply: @escaping (Data?, Error?) -> Void)
 
-    /// Delete everything the daemon holds for the calling account: its targets
-    /// and their stored CHAP secrets. Other accounts' are not touched. Must run
-    /// while the daemon still exists — the secrets live in *its* keychain
-    /// context and are unreachable after unregistration.
+    // MARK: - Saved servers
+    //
+    // Added in build 60 (`DaemonCapabilities.serversSinceBuild`). Asking an
+    // older daemon any of these drops the connection and every session on
+    // it, so no client calls one without `DaemonCapabilities.answersServers`.
+    //
+    // A target belongs to a server by `ServerMembership.owns` — protocol,
+    // host and port — and by nothing stored on either record.
+
+    /// Reply: JSON `[ServerRecord]`. Creates a server for every saved target
+    /// that none owns first, and so may write: this is how targets saved
+    /// before servers existed get theirs.
+    func listServers(reply: @escaping (Data?, Error?) -> Void)
+
+    /// `record` is a JSON `ServerRecord`. Inserts or updates; replies with the
+    /// record **as stored**. A new record at the address of a saved server
+    /// takes that server's id, as `saveTarget` keeps a twin's. An edit that
+    /// would make a saved server the same server as another one is refused,
+    /// writing nothing: merging them would leave one discovery secret under
+    /// an id nothing names.
+    ///
+    /// An edit that changes the host or port moves the server's saved targets
+    /// with it. That changes their mount points, so it is refused while any
+    /// of them is logged in, before anything is written.
+    func saveServer(_ record: Data, reply: @escaping (Data?, Error?) -> Void)
+
+    /// Compare the complete saved record, then delete the server, every target
+    /// it owns, and all their secrets. Refused while any of those targets is
+    /// logged in, before anything is deleted.
+    func deleteServerIfUnchanged(_ record: Data, reply: @escaping (Error?) -> Void)
+
+    /// The server's discovery CHAP secret. Into the daemon only, like a
+    /// target's; kept apart from every target's, so no target id can name it.
+    /// Refused for an id no saved server has.
+    func setServerCHAPSecret(serverID: String, secret: String, reply: @escaping (Error?) -> Void)
+    func deleteServerCHAPSecret(serverID: String, reply: @escaping (Error?) -> Void)
+    func hasServerCHAPSecret(serverID: String, reply: @escaping (Bool) -> Void)
+
+    /// SendTargets, or the NVMe discovery log page, at a saved server. The
+    /// daemon takes the address, protocol, interface and credentials from
+    /// the record, so the client never holds the secret. Reply: JSON
+    /// `[DiscoveredTargetInfo]`.
+    func discoverServer(id: String, reply: @escaping (Data?, Error?) -> Void)
+
+    /// Save a target offered by a saved server. Refused unless that server
+    /// owns the record. A record with no CHAP user takes the server's, and
+    /// the server's secret is copied to the target's own keychain item here,
+    /// so it never crosses to the client. Replies with the record as stored,
+    /// as `saveTarget` does.
+    func saveTarget(_ record: Data, fromServer serverID: String,
+                    reply: @escaping (Data?, Error?) -> Void)
+
+    /// Delete everything the daemon holds for the calling account: its targets,
+    /// its servers and all their stored CHAP secrets. Other accounts' are not
+    /// touched. Must run while the daemon still exists — the secrets live in
+    /// *its* keychain context and are unreachable after unregistration.
     func removeAllData(reply: @escaping (Error?) -> Void)
 
     /// How many other accounts on this Mac have saved targets, so Uninstall can
