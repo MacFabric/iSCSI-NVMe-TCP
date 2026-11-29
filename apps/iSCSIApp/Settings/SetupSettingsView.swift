@@ -4,9 +4,10 @@
 //  the steps, Remove iSCSI/NVMe/TCP Initiator… with its sheet, and
 //  Diagnostics.
 //
-//  It opens by itself when the main window opens and setup is not ready
-//  (`MenuBarLabel`, `SetupAutoOpen`), and from the window's banner and the
-//  menu bar's "Finish setting up" (`AppModel.showSetup`).
+//  It opens by itself when the main window appears and setup is not ready
+//  (`MainWindow`, `SetupAutoOpen`), from the window's banner, and from the
+//  menu bar's "Finish setting up" (`AppModel.showSetup`), every way through
+//  `SettingsTab.openSetup`.
 //
 
 import AppKit

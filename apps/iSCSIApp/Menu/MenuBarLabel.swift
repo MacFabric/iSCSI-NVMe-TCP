@@ -14,8 +14,10 @@
 //  attach-at-login run also opens the window by URL (`MainWindowURL`).
 //
 //  Settings is opened here too, on its Setup tab, for the same reason
-//  (`AppModel.wantsSetup`). And this is the one place Setup opens by itself:
-//  with the main window, when setup is not ready (`SetupAutoOpen`).
+//  (`AppModel.wantsSetup`): the menu bar's "Finish setting up" can be
+//  clicked with no window open. Setup opening by itself is the main
+//  window's, not this label's (`MainWindow`, `SetupAutoOpen`): a window
+//  shown by URL is shown without this label running.
 //
 
 import AppKit
@@ -28,12 +30,6 @@ struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    /// The main window opened, and whether Setup opens with it is not
-    /// decided yet: the first setup check had not finished.
-    @State private var awaitsSetupVerdict = false
-    /// Whether that opening took the focus, which Setup opening with it
-    /// then takes too.
-    @State private var openingTookFocus = false
 
     var body: some View {
         // The icon carries the state: a filled drive when something is
@@ -62,54 +58,14 @@ struct MenuBarLabel: View {
                 } else {
                     NSApp.activate()
                 }
-                // First run, a broken setup at an ordinary launch, and a
-                // login launch that ended by opening the window all come
-                // through here; a silent login launch never does.
-                openingTookFocus = takesFocus
-                awaitsSetupVerdict = true
-                actOnSetupVerdict()
             }
-            // Waiting for the first check without a timer: every step it
-            // reports changes the model, which redraws this label.
-            .onChange(of: setupVerdict) { _, _ in actOnSetupVerdict() }
             .onChange(of: model.wantsSetup, initial: true) { _, wants in
                 guard wants else { return }
                 model.wantsSetup = false
-                let takesFocus = model.setupTakesFocus
-                model.setupTakesFocus = false
-                DockIcon.prepareForWindow()
-                openSettings()
-                // As for the main window: a click from the menu bar's
-                // drop-down comes while another app is in front.
-                if takesFocus {
-                    NSApp.activate(ignoringOtherApps: true)
-                } else {
-                    NSApp.activate()
-                }
+                // A click from the menu bar's drop-down, which comes while
+                // another app is in front.
+                SettingsTab.openSetup(with: openSettings, takingFocus: true)
             }
-    }
-
-    private var setupVerdict: SetupAutoOpen.Verdict {
-        SetupAutoOpen.verdict(hasReported: !model.setup.reports.isEmpty,
-                              isWorking: model.setup.isWorking,
-                              isReady: model.isReady,
-                              alreadyDecided: !awaitsSetupVerdict)
-    }
-
-    /// Once per opening of the main window: Setup opens if the finished
-    /// check says it is not ready, and either way the question is settled
-    /// for that opening. Closing Setup is the user's answer, and a later
-    /// check must not open it again.
-    private func actOnSetupVerdict() {
-        switch setupVerdict {
-        case .wait:
-            return
-        case .open:
-            awaitsSetupVerdict = false
-            model.showSetup(takingFocus: openingTookFocus)
-        case .nothing:
-            awaitsSetupVerdict = false
-        }
     }
 
     private var symbol: String {

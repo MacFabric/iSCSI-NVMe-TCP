@@ -168,14 +168,10 @@ final class AppModel: ObservableObject {
     /// at a moment nobody chose, perhaps mid-sentence in another app.
     var mainWindowTakesFocus = false
     /// A request to show Setup: Settings, on its Setup tab. Set by
-    /// `showSetup`; `MenuBarLabel` opens Settings and clears it, for the
-    /// same reason it opens the main window — `openSettings` exists only
-    /// inside a view.
+    /// `showSetup`; `MenuBarLabel` opens Settings and clears it, because
+    /// `openSettings` exists only inside a view, and the label is the one
+    /// view that is there with no window open.
     @Published var wantsSetup = false
-    /// Whether that request takes the focus, as `mainWindowTakesFocus` says
-    /// for the window: a click does, and so does Setup opening with a window
-    /// that took it; Setup opening with the auto-attach run's window does not.
-    var setupTakesFocus = false
     /// Marked targets the login-time run could not attach, by target id. Set
     /// when the run ends; cleared for a target once it attaches by any path, or
     /// when the user removes it or unchecks it.
@@ -189,12 +185,11 @@ final class AppModel: ObservableObject {
 
     var isReady: Bool { setup.isReady }
 
-    /// Shows Setup: the banner's Open Setup, the menu bar's "Finish setting
-    /// up", and Setup opening by itself with the main window. The tab is
-    /// stored first, so Settings opens on it, or moves to it if it is open.
-    func showSetup(takingFocus: Bool = true) {
-        UserDefaults.standard.set(SettingsTab.setup.rawValue, forKey: SettingsTab.storageKey)
-        setupTakesFocus = takingFocus
+    /// Shows Setup, for the menu bar's "Finish setting up", which may be
+    /// clicked with no window open. Always a click, so it takes the focus.
+    /// The main window opens Setup itself (`SettingsTab.openSetup`), by
+    /// hand and by itself, with an `openSettings` of its own.
+    func showSetup() {
         wantsSetup = true
     }
 

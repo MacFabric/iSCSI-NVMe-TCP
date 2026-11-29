@@ -19,6 +19,10 @@ struct MainWindow: View {
     @ObservedObject var model: AppModel
     @State private var selection: SidebarID?
     @State private var sheet: Sheet?
+    /// Whether this appearance of the window has had its answer to "does
+    /// Setup open with it" (`SetupAutoOpen`).
+    @State private var setupAutoOpen = SetupAutoOpen.Tracker()
+    @Environment(\.openSettings) private var openSettings
 
     init(model: AppModel) {
         self.model = model
@@ -64,6 +68,19 @@ struct MainWindow: View {
             Logger(subsystem: "me.herko.iSCSIInitiator.app", category: "autoattach")
                 .notice("main window shown by URL")
         }
+        // Setup opens by itself here, where every way of showing the window
+        // passes: a launch by hand or a Dock click (through `MenuBarLabel`),
+        // the menu bar's item, and the URL an attach-at-login run ends with,
+        // which can show the window without the label running at all. Once
+        // per appearance: closed and shown again, the window asks again.
+        .onAppear {
+            setupAutoOpen.appeared()
+            considerOpeningSetup()
+        }
+        .onDisappear { setupAutoOpen.disappeared() }
+        // Waiting for the first check without a timer: each step it reports
+        // changes the model, which this view observes.
+        .onChange(of: setupAutoOpenVerdict) { _, _ in considerOpeningSetup() }
         .task {
             await model.refresh()
             // When the window opens, and not when the app merely comes to
@@ -163,11 +180,38 @@ struct MainWindow: View {
         if !model.isReady && !model.isAwaitingFirstRead {
             WindowBanner(title: String(localized: "Setup needs attention"),
                          message: String(localized: "Nothing can be attached until it is finished."),
-                         openSetup: { model.showSetup() })
+                         openSetup: openSetup)
         } else if model.isReady && model.hasReadTargets && !model.serversAreEditable {
             WindowBanner(title: String(localized: "The background service is from an older version"),
                          message: String(localized: "Servers can't be added or asked what they offer until it is reinstalled. Your saved targets still attach."),
-                         openSetup: { model.showSetup() })
+                         openSetup: openSetup)
+        }
+    }
+
+    /// The banners' Open Setup. Through this window's own `openSettings`,
+    /// not `AppModel.showSetup`: that one is for the menu bar, with no
+    /// window to open Settings from.
+    private func openSetup() {
+        SettingsTab.openSetup(with: openSettings, takingFocus: true)
+    }
+
+    // MARK: - Setup opening by itself
+
+    private var setupAutoOpenVerdict: SetupAutoOpen.Verdict {
+        setupAutoOpen.verdict(hasReported: !model.setup.reports.isEmpty,
+                              isWorking: model.setup.isWorking, isReady: model.isReady)
+    }
+
+    /// Opens Setup if this appearance has not had its answer yet and the
+    /// finished check says setup is not ready. Not insisting on the focus:
+    /// the check can end seconds after the window opened, or the window
+    /// can be the end of a login-time run, and either is a moment nobody
+    /// chose.
+    private func considerOpeningSetup() {
+        if setupAutoOpen.shouldOpenSetup(hasReported: !model.setup.reports.isEmpty,
+                                         isWorking: model.setup.isWorking,
+                                         isReady: model.isReady) {
+            SettingsTab.openSetup(with: openSettings, takingFocus: false)
         }
     }
 

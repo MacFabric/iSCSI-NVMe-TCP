@@ -10,17 +10,39 @@
 //  them: nothing here has to call it.
 //
 //  The tab shown is a stored value rather than the view's own state, so that
-//  the app can open Settings on Setup (`AppModel.showSetup`) by writing it
+//  the app can open Settings on Setup (`SettingsTab.openSetup`) by writing it
 //  first: a window already open on General moves to Setup as the value
 //  changes, and one about to open opens there.
 //
 
+import AppKit
 import ServiceManagement
 import SwiftUI
 
 enum SettingsTab: String {
     case general, setup
     static let storageKey = "SettingsSelectedTab"
+
+    /// Settings, on its Setup tab, through the `openSettings` of the view
+    /// asking: the main window's, or the menu bar label's for
+    /// `AppModel.showSetup`. Every way Setup is shown comes through here,
+    /// so the Dock icon is always made ready before the window opens
+    /// (`DockIcon.prepareForWindow`).
+    ///
+    /// `takingFocus`: a click does. Setup opening by itself with the main
+    /// window does not insist: it can end a check that took seconds, or a
+    /// login-time run, at a moment nobody chose.
+    @MainActor
+    static func openSetup(with openSettings: OpenSettingsAction, takingFocus: Bool) {
+        UserDefaults.standard.set(SettingsTab.setup.rawValue, forKey: storageKey)
+        DockIcon.prepareForWindow()
+        openSettings()
+        if takingFocus {
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            NSApp.activate()
+        }
+    }
 }
 
 struct SettingsView: View {
