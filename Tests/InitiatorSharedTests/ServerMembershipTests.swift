@@ -1,0 +1,96 @@
+//
+//  ServerMembershipTests.swift
+//
+//  Which server a target belongs to is one rule, derived from the address and
+//  the protocol, never stored on the target.
+//
+
+import Foundation
+import Testing
+@testable import InitiatorShared
+
+@Suite("Which server a target belongs to")
+struct ServerMembershipTests {
+    static func iscsi(_ id: String, host: String = "nas.local", port: UInt16 = 3260,
+                      chapUser: String? = nil, interface: String? = nil,
+                      fallback: Bool? = nil) -> TargetRecord {
+        TargetRecord(id: id, displayName: id, host: host, port: port,
+                     targetIQN: "iqn.2026-08.me.herko:\(id)", chapUser: chapUser,
+                     networkInterface: interface, interfaceFallback: fallback)
+    }
+
+    @Test func ownsIgnoresHostCase() {
+        let server = ServerRecord(id: "s", host: "NAS.local", port: 3260, isNVMe: false)
+        let target = TargetRecord(id: "t", displayName: "a", host: "nas.local",
+                                  targetIQN: "iqn.2026-08.me.herko:a")
+        #expect(ServerMembership.owns(server, target))
+    }
+
+    @Test func ownsRequiresSameProtocolAndPort() {
+        let iscsi = ServerRecord(id: "s", host: "nas.local", port: 3260, isNVMe: false)
+        let nvme = TargetRecord(id: "t", displayName: "a", host: "nas.local", port: 3260,
+                                targetIQN: "nqn.2026-08.me.herko:a", lun: 1)
+        let otherPort = TargetRecord(id: "u", displayName: "b", host: "nas.local", port: 3261,
+                                     targetIQN: "iqn.2026-08.me.herko:b")
+        #expect(!ServerMembership.owns(iscsi, nvme))
+        #expect(!ServerMembership.owns(iscsi, otherPort))
+    }
+
+    @Test func impliedMakesOneServerPerAddressAndProtocol() {
+        let targets = [
+            Self.iscsi("a", host: "nas.local"),
+            TargetRecord(id: "n", displayName: "n", host: "192.168.20.1", port: 4420,
+                         targetIQN: "nqn.2026-08.me.herko:disk0", lun: 1),
+            Self.iscsi("b", host: "NAS.local"),
+        ]
+        var next = 0
+        let servers = ServerMembership.implied(by: targets, existing: []) {
+            next += 1
+            return "s\(next)"
+        }
+        #expect(servers.count == 2)
+        #expect(servers.map(\.host) == ["nas.local", "192.168.20.1"])
+        #expect(servers.map(\.port) == [3260, 4420])
+        #expect(servers.map(\.isNVMe) == [false, true])
+        #expect(servers.map(\.id) == ["s1", "s2"])
+        #expect(servers.allSatisfy { $0.chapUser == nil })
+    }
+
+    @Test func impliedSkipsTargetsAnExistingServerOwns() {
+        let existing = [ServerRecord(id: "s", host: "NAS.LOCAL", port: 3260, isNVMe: false)]
+        let targets = [Self.iscsi("a"), Self.iscsi("b")]
+        #expect(ServerMembership.implied(by: targets, existing: existing) { "x" }.isEmpty)
+    }
+
+    @Test func impliedCopiesInterfaceOnlyWhenAllTargetsAgree() {
+        let agree = [Self.iscsi("a", interface: "en18", fallback: true),
+                     Self.iscsi("b", interface: "en18", fallback: true)]
+        let agreed = ServerMembership.implied(by: agree, existing: []) { "x" }
+        #expect(agreed.first?.networkInterface == "en18")
+        #expect(agreed.first?.interfaceFallback == true)
+
+        let differ = [Self.iscsi("a", interface: "en18"), Self.iscsi("b")]
+        let mixed = ServerMembership.implied(by: differ, existing: []) { "x" }
+        #expect(mixed.first?.networkInterface == nil)
+        #expect(mixed.first?.interfaceFallback == nil)
+    }
+
+    @Test func impliedNeverCopiesChapUser() {
+        let targets = [Self.iscsi("a", chapUser: "x"), Self.iscsi("b", chapUser: "x")]
+        let servers = ServerMembership.implied(by: targets, existing: []) { "x" }
+        #expect(servers.count == 1)
+        #expect(servers.first?.chapUser == nil)
+    }
+
+    @Test func titleFallsBackToHost() {
+        #expect(ServerRecord(id: "s", host: "nas.local", port: 3260, isNVMe: false).title == "nas.local")
+        #expect(ServerRecord(id: "s", displayName: "", host: "nas.local", port: 3260, isNVMe: false).title == "nas.local")
+        #expect(ServerRecord(id: "s", displayName: "Attic", host: "nas.local", port: 3260, isNVMe: false).title == "Attic")
+    }
+
+    @Test func decodesWithOnlyRequiredKeys() throws {
+        let json = Data(#"{"id":"s","host":"h","port":3260,"isNVMe":false}"#.utf8)
+        let server = try JSONDecoder().decode(ServerRecord.self, from: json)
+        #expect(server == ServerRecord(id: "s", host: "h", port: 3260, isNVMe: false))
+    }
+}
