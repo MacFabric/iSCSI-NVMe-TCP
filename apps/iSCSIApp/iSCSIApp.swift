@@ -31,6 +31,9 @@ struct ISCSIInitiatorApp: App {
             MainWindow(model: model)
                 .frame(minWidth: 760, minHeight: 480)
         }
+        // Each toolbar title under its glyph, as in Disk Utility, and not
+        // the user's to change: the buttons are sized for it.
+        .windowToolbarLabelStyle(fixed: .titleAndIcon)
         .defaultLaunchBehavior(.suppressed)
         // Not restored from saved state either: a window left open at logout
         // must not come back on a login launch. Every other launch asks for it.

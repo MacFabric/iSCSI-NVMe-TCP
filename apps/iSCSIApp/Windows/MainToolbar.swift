@@ -18,20 +18,22 @@ struct MainToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+        ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .attach)
         }
-        ToolbarItem(placement: .navigation) {
+        ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .mount)
         }
-        ToolbarItem(placement: .navigation) {
+        ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .unmount)
         }
-        ToolbarItem(placement: .navigation) {
+        ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .detach)
         }
-        // At the trailing end, away from the four that act on the selection.
-        ToolbarItem(placement: .automatic) {
+        // All five at the trailing end, as Disk Utility has its own, with
+        // each title under its glyph: that is the window's toolbar label
+        // style (iSCSIApp.swift), so the labels here choose nothing.
+        ToolbarItem(placement: .primaryAction) {
             TrafficButton()
         }
     }
@@ -60,8 +62,10 @@ private struct ActionButton: View {
     private var symbol: String {
         switch kind {
         case .attach: "externaldrive.badge.plus"
-        case .mount: "externaldrive.badge.checkmark"
-        case .unmount: "externaldrive.badge.minus"
+        // Disk Utility's glyph. It has one button that changes its title;
+        // here both are on show, so Unmount takes the filled one.
+        case .mount: "mount"
+        case .unmount: "mount.fill"
         case .detach: "eject"
         }
     }
@@ -94,7 +98,6 @@ private struct ActionButton: View {
             }
         } label: {
             Label(title, systemImage: symbol)
-                .labelStyle(.titleAndIcon)
         }
         .disabled(!enabled)
         .help(help)
@@ -110,7 +113,6 @@ private struct TrafficButton: View {
             TrafficWindow.open(with: openWindow)
         } label: {
             Label(String(localized: "Traffic"), systemImage: "chart.xyaxis.line")
-                .labelStyle(.titleAndIcon)
         }
         .help(String(localized: "Show the traffic chart"))
     }
