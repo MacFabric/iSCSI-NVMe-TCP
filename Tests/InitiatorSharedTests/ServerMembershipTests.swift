@@ -82,6 +82,49 @@ struct ServerMembershipTests {
         #expect(servers.first?.chapUser == nil)
     }
 
+    // MARK: - The app's own grouping, for a daemon that keeps no servers
+
+    static func nvme(_ id: String, host: String = "nas.local", port: UInt16 = 4420) -> TargetRecord {
+        TargetRecord(id: id, displayName: id, host: host, port: port,
+                     targetIQN: "nqn.2026-08.me.herko:\(id)", lun: 1)
+    }
+
+    @Test func localGroupingIsTheImpliedGrouping() {
+        let targets = [Self.iscsi("a", host: "nas.local", interface: "en18", fallback: true),
+                       Self.nvme("n", host: "192.168.20.1"),
+                       Self.iscsi("b", host: "NAS.local", interface: "en18", fallback: true)]
+        let local = ServerMembership.localGrouping(of: targets)
+        let implied = ServerMembership.implied(by: targets, existing: []) { "x" }
+        #expect(local.map(\.host) == implied.map(\.host))
+        #expect(local.map(\.port) == implied.map(\.port))
+        #expect(local.map(\.isNVMe) == implied.map(\.isNVMe))
+        #expect(local.map(\.networkInterface) == implied.map(\.networkInterface))
+        #expect(local.map(\.interfaceFallback) == implied.map(\.interfaceFallback))
+        #expect(local.allSatisfy { $0.chapUser == nil })
+    }
+
+    /// Selection and expansion are kept by id, so the same targets must give
+    /// the same ids on the next refresh, whichever spelling of the host comes
+    /// first in the list then.
+    @Test func localGroupingIDsSurviveReorderingAndHostCase() {
+        let before = ServerMembership.localGrouping(
+            of: [Self.iscsi("a", host: "NAS.local"), Self.iscsi("b", host: "nas.local"),
+                 Self.nvme("n")])
+        let after = ServerMembership.localGrouping(
+            of: [Self.nvme("n"), Self.iscsi("b", host: "nas.local"),
+                 Self.iscsi("a", host: "NAS.local")])
+        #expect(before.count == 2)
+        #expect(Set(before.map(\.id)) == Set(after.map(\.id)))
+    }
+
+    @Test func localGroupingIDsTellProtocolAndPortApart() {
+        let servers = ServerMembership.localGrouping(
+            of: [Self.iscsi("a", port: 3260), Self.iscsi("b", port: 3261),
+                 Self.nvme("n", port: 3260)])
+        #expect(servers.count == 3)
+        #expect(Set(servers.map(\.id)).count == 3)
+    }
+
     @Test func titleFallsBackToHost() {
         #expect(ServerRecord(id: "s", host: "nas.local", port: 3260, isNVMe: false).title == "nas.local")
         #expect(ServerRecord(id: "s", displayName: "", host: "nas.local", port: 3260, isNVMe: false).title == "nas.local")

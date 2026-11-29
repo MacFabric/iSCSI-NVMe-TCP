@@ -81,4 +81,20 @@ public enum ServerMembership {
         }
         return made
     }
+
+    /// The servers the app groups `targets` into itself, read-only, for a
+    /// daemon too old to keep any (`DaemonCapabilities.answersServers`): the
+    /// `implied` grouping, each id derived from the protocol, the host
+    /// lowercased and the port. So the same targets give the same ids on the
+    /// next refresh, in whatever order and host spelling they come, and a
+    /// selection or an expanded row survives it. A daemon's ids are UUIDs,
+    /// so none of these can be mistaken for one.
+    public static func localGrouping(of targets: [TargetRecord]) -> [ServerRecord] {
+        implied(by: targets, existing: []) { "" }.map { server in
+            var keyed = server
+            keyed.id = (server.isNVMe ? "nvme://" : "iscsi://")
+                + "\(server.host.lowercased()):\(server.port)"
+            return keyed
+        }
+    }
 }

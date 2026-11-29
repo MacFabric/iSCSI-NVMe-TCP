@@ -102,9 +102,33 @@ final class AppModel: ObservableObject {
         setup.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        // The same for the attachment list, which `tree` and `rows` read: a
+        // Finder eject changes it and nothing here.
+        attachments.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
     }
 
     @Published private(set) var targets: [TargetRecord] = []
+    /// The saved servers, every saved target under one of them; read in the
+    /// same pass as `targets`.
+    @Published private(set) var servers: [ServerRecord] = []
+    /// Each server's last answer to "what do you offer", by server id. In
+    /// memory only, and asked only on request (`discover`, `discoverAll`):
+    /// never on a timer, never on coming to the front.
+    @Published private(set) var discovery: [String: DiscoveryState] = [:]
+    /// The ask whose answer `discovery` is waiting for, per server: of two
+    /// asks of one server in flight, only the later one's answer is kept.
+    private var discoveryAsks: [String: UUID] = [:]
+    /// False against a daemon older than build 60: servers are grouped here,
+    /// read-only, and nothing is asked of them.
+    @Published private(set) var serversAreEditable = false
+
+    /// What the window's sidebar draws.
+    var tree: SidebarTree {
+        SidebarTree.build(servers: servers, targets: targets, discovery: discovery,
+                          attachments: attachments.attachments.map(\.summary))
+    }
     /// Target reads under way: a whole `refresh`, its setup pass included —
     /// at launch that pass is most of the wait — or a read after setup
     /// turned ready. Counted, because they overlap.
@@ -228,13 +252,16 @@ final class AppModel: ObservableObject {
     }
 
     /// The daemon's half of `refresh`, for when setup is already known to be
-    /// ready: the targets, the sessions, and what is mounted.
+    /// ready: the targets and their servers, the sessions, and what is mounted.
     @discardableResult
     private func readTargets(reportingErrors: Bool) async -> Bool {
         targetReadsInFlight += 1
         defer { targetReadsInFlight -= 1 }
         do {
-            targets = try await DaemonConnection.listTargets()
+            // Servers before `hasReadTargets`: until they are read too, a
+            // window drawing the tree would show the targets under no server
+            // and say the daemon keeps none.
+            try await readTargetList(reportingErrors: reportingErrors)
             hasReadTargets = true
             sessions = try await DaemonConnection.sessions()
             await attachments.reconcile(targets: targets)
@@ -247,6 +274,245 @@ final class AppModel: ObservableObject {
             return false
         }
     }
+
+    /// The saved targets, then the servers they sit under. Always the two
+    /// together: the tree draws a target only under its server, and saving
+    /// a target at a new address is what makes the daemon add one.
+    private func readTargetList(reportingErrors: Bool = true) async throws {
+        targets = try await DaemonConnection.listTargets()
+        await readServers(reportingErrors: reportingErrors)
+    }
+
+    /// The servers: the daemon's when it keeps them, otherwise grouped here
+    /// from `targets`, read-only. A failure is reported on its own and fails
+    /// nothing else: the targets attach without their servers, and the
+    /// login-time run waits on the target read.
+    private func readServers(reportingErrors: Bool) async {
+        do {
+            // Fetched when Setup has not asked yet: the gate on the server
+            // calls reads what this leaves behind.
+            if DaemonCapabilities.answersServers(try await DaemonConnection.currentInfo()) {
+                let listed = try await DaemonConnection.listServers()
+                servers = listed
+                serversAreEditable = true
+                // An answer is kept only for a server still saved.
+                let saved = Set(listed.map(\.id))
+                discovery = discovery.filter { saved.contains($0.key) }
+                discoveryAsks = discoveryAsks.filter { saved.contains($0.key) }
+            } else {
+                servers = ServerMembership.localGrouping(of: targets)
+                serversAreEditable = false
+                discovery = [:]
+                discoveryAsks = [:]
+            }
+        } catch {
+            if reportingErrors { present(error, doing: String(localized: "Reading your servers")) }
+        }
+    }
+
+    // MARK: - Servers
+
+    /// Asks a saved server what it offers. Saved targets show regardless;
+    /// this adds the ones not saved, and marks the saved ones it no longer
+    /// lists. Nothing is asked of a daemon too old to keep servers.
+    func discover(_ serverID: String) async {
+        guard serversAreEditable, let server = servers.first(where: { $0.id == serverID })
+        else { return }
+        let ask = UUID()
+        discoveryAsks[serverID] = ask
+        discovery[serverID] = .asking
+        let answer: DiscoveryState
+        do {
+            answer = .offered(try await DaemonConnection.discoverServer(id: serverID))
+        } catch {
+            // Worded as the Discover screen worded a failed search.
+            let details = LocalizedStorageError.details(error as NSError)
+            answer = .failed(message: [details.message, details.suggestion]
+                .compactMap { $0 }.joined(separator: " "))
+        }
+        // A later ask of this server, or its removal, has made this answer
+        // stale: drop it.
+        guard discoveryAsks[serverID] == ask else { return }
+        discoveryAsks[serverID] = nil
+        guard servers.contains(where: { $0.id == serverID }) else {
+            discovery[serverID] = nil
+            return
+        }
+        discovery[serverID] = answer
+        if case .offered = answer {
+            // An address that answered is worth suggesting for the next one.
+            LastPortal.remember(host: server.host, port: server.port, nvme: server.isNVMe)
+        }
+    }
+
+    /// Asks every saved server at once. Each answer lands as it arrives, so
+    /// a server that is slow or unreachable delays no other.
+    func discoverAll() async {
+        guard serversAreEditable else { return }
+        let ids = servers.map(\.id)
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask { await self.discover(id) }
+            }
+        }
+    }
+
+    /// Saves a server and its discovery secret, then reads the lists again:
+    /// an address change moves the server's saved targets with it. Returns
+    /// the server as stored — a new one at a saved server's address takes
+    /// that server's id — or nil when anything failed, which is presented.
+    ///
+    /// `secret`: nil leaves the stored one, "" deletes it. A server with no
+    /// CHAP user keeps no secret, as a target with none keeps none: re-adding
+    /// the user later must not silently bring back a removed credential.
+    func saveServer(_ server: ServerRecord, secret: String?) async -> ServerRecord? {
+        // The editor locks the address while a target of the server is in
+        // use; this is the same rule for anything that gets past it. Moving
+        // the server rewrites its targets' address, which is what the app
+        // finds their mounted volumes by (`MountpointTag`). The daemon
+        // refuses while any is logged in; this says which, and why.
+        if let old = servers.first(where: { $0.id == server.id }),
+           !ServerMembership.isSameServer(old, server) {
+            await refreshSessions()
+            let inUse = rows.filter {
+                ServerMembership.owns(old, $0.target) && ($0.attachment != nil || $0.session != nil)
+            }
+            if !inUse.isEmpty {
+                lastError = PresentableError(
+                    title: String(localized: "“\(old.title)” has targets in use"),
+                    message: String(localized: "Its address and port can't change while these are attached: \(Self.quotedNames(inUse.map(\.target))). Moving a server moves its targets, and the app finds their mounted volumes by their address."),
+                    suggestion: String(localized: "Detach them, then edit the server. Nothing was saved."))
+                return nil
+            }
+        }
+        var stored: ServerRecord?
+        var failure: Error?
+        do {
+            let saved = try await DaemonConnection.saveServer(server)
+            stored = saved
+            if let secret, !secret.isEmpty {
+                try await DaemonConnection.setServerCHAPSecret(serverID: saved.id, secret: secret)
+            } else if secret != nil {
+                try await DaemonConnection.deleteServerCHAPSecret(serverID: saved.id)
+            } else if saved.chapUser?.isEmpty ?? true {
+                try? await DaemonConnection.deleteServerCHAPSecret(serverID: saved.id)
+            }
+        } catch {
+            failure = error
+        }
+        // Whatever was saved, even when its secret then failed.
+        if stored != nil { await readTargets(reportingErrors: true) }
+        if let failure {
+            present(failure, doing: String(localized: "Saving “\(server.title)”"))
+            return nil
+        }
+        return stored
+    }
+
+    /// Removes a server, every saved target it owns and all their secrets,
+    /// once the window has confirmed it with the user. `server` is the record
+    /// as listed: the daemon refuses one that has changed since.
+    ///
+    /// Refused while any of its targets has an attachment, any layer of one,
+    /// or an operation in flight: removing the record of a volume still up
+    /// leaves nothing that can detach it.
+    func removeServer(_ server: ServerRecord) async {
+        let doing = String(localized: "Removing “\(server.title)”")
+        guard serversAreEditable else {
+            present(DaemonConnection.needsNewerDaemon, doing: doing)
+            return
+        }
+        let owned = targets.filter { ServerMembership.owns(server, $0) }
+        let inUse = owned.filter { target in
+            busy.contains(target.id)
+                || attachments.attachments.contains { $0.targetID == target.id }
+        }
+        guard inUse.isEmpty else {
+            lastError = PresentableError(
+                title: String(localized: "“\(server.title)” has targets in use"),
+                message: String(localized: "Removing a server removes its saved targets, and these are attached: \(Self.quotedNames(inUse))."),
+                suggestion: String(localized: "Detach them, then remove the server. Nothing was removed."))
+            return
+        }
+        for target in owned {
+            autoAttacher.cancel(targetID: target.id)
+            clearAutoAttachFailure(for: target.id)
+        }
+        var failure: Error?
+        do {
+            try await DaemonConnection.deleteServer(server)
+            discovery[server.id] = nil
+            discoveryAsks[server.id] = nil
+        } catch {
+            failure = error
+        }
+        // After a refusal too: the daemon can have removed some targets
+        // before it stopped, and "refresh and retry" is its own advice.
+        await refresh()
+        await syncLoginItem(savedIsMarked: nil)
+        // Last, so that nothing the refresh reports hides why.
+        if let failure { present(failure, doing: doing) }
+    }
+
+    /// Saves a target its server offered and returns the record as stored,
+    /// or nil when the save failed, which is presented. The record is the one
+    /// Add on the Discover screen made: named for the part of its name after
+    /// the last colon, at the server's address, LUN 0 or namespace 1 (NSID 0
+    /// is reserved), with the server's interface choice. No CHAP user: the
+    /// daemon gives it the server's and copies the server's secret to it, so
+    /// the secret never reaches the app.
+    func adopt(_ offered: DiscoveredTargetInfo, from server: ServerRecord,
+               asRawDevice: Bool) async -> TargetRecord? {
+        let record = TargetRecord(
+            id: UUID().uuidString,
+            displayName: offered.targetIQN.split(separator: ":").last.map(String.init)
+                ?? offered.targetIQN,
+            host: server.host,
+            port: server.port,
+            targetIQN: offered.targetIQN,
+            lun: server.isNVMe ? 1 : 0,
+            chapUser: nil,
+            networkInterface: server.networkInterface,
+            interfaceFallback: server.networkInterface == nil ? nil : server.interfaceFallback,
+            attachAsRawDevice: asRawDevice ? true : nil)
+        do {
+            // The id the daemon stored under, as `save` uses: a target saved
+            // before keeps its id.
+            let stored = try await DaemonConnection.saveTarget(record, fromServer: server.id)
+            if !stored.autoAttach {
+                autoAttacher.cancel(targetID: stored.id)
+                clearAutoAttachFailure(for: stored.id)
+            }
+            try await readTargetList()
+            await syncLoginItem(savedIsMarked: stored.autoAttach)
+            return stored
+        } catch {
+            present(error, doing: String(localized: "Saving “\(record.displayName)”"))
+            return nil
+        }
+    }
+
+    /// Attach on a target the server offers: saved with its defaults, then
+    /// attached as a saved one is.
+    func attachOffered(_ offered: DiscoveredTargetInfo, from server: ServerRecord,
+                       asRawDevice: Bool) async {
+        guard let stored = await adopt(offered, from: server, asRawDevice: asRawDevice),
+              // A second click, adopting the same target, finds the first
+              // one's attach under way, or done.
+              !busy.contains(stored.id),
+              !attachments.attachments.contains(where: { $0.targetID == stored.id })
+        else { return }
+        await attach(stored)
+    }
+
+    /// “A”, “B” and “C”, for a message naming targets.
+    private static func quotedNames(_ targets: [TargetRecord]) -> String {
+        ListFormatter.localizedString(byJoining: targets.map {
+            String(localized: "“\($0.displayName)”")
+        })
+    }
+
+    // MARK: - Targets
 
     func save(_ target: TargetRecord, secret: String?, mutualSecret: String? = nil) async {
         // The editor locks these fields while the target is in use; this is
@@ -291,7 +557,7 @@ final class AppModel: ObservableObject {
             } else if target.mutualChapUser == nil {
                 try? await DaemonConnection.deleteMutualCHAPSecret(targetID: stored.id)
             }
-            targets = try await DaemonConnection.listTargets()
+            try await readTargetList()
             await syncLoginItem(savedIsMarked: stored.autoAttach)
         } catch {
             present(error, doing: String(localized: "Saving “\(target.displayName)”"))
@@ -354,7 +620,7 @@ final class AppModel: ObservableObject {
         }
         do {
             try await DaemonConnection.deleteTarget(id: target.id)
-            targets = try await DaemonConnection.listTargets()
+            try await readTargetList()
             await syncLoginItem(savedIsMarked: nil)
         } catch {
             present(error, doing: String(localized: "Removing “\(target.displayName)”"))
