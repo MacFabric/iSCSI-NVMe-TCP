@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import NVMeKit
 import iSCSIDaemon
+import InitiatorShared
 import iSCSIKit
 
 // iscsictl nvme — the NVMe/TCP one-shots, mirroring discover / verify /
@@ -41,6 +42,12 @@ struct NVMeOptions: ParsableArguments {
 
     @Flag(help: "Do not offer header and data digests.")
     var noDigests = false
+
+    @Option(help: ArgumentHelp(
+        "I/O queues to ask for, each a TCP connection of its own.",
+        discussion: "The controller may allow fewer. The daemon opens one unless "
+            + "$NVME_IO_QUEUES says otherwise."))
+    var ioQueues = 1
 
     enum LogLevel: Int, ExpressibleByArgument {
         case useful = 1
@@ -89,7 +96,10 @@ struct NVMeOptions: ParsableArguments {
         }
         guard let level = effectiveLevel else { return tcp }
         writeLog("Connected to \(host):\(port) over TCP")
-        return NVMeTracingTransport(tcp, label: host, level: level == .debug ? .debug : .useful, sink: writeLog)
+        // A refused Connect reads as what to change on the NAS, the way the
+        // app words it, rather than as bare status codes.
+        return NVMeTracingTransport(tcp, label: host, level: level == .debug ? .debug : .useful, sink: writeLog,
+                                    describeFailure: { ISCSIError.nsError(from: $0).localizedDescription })
         #else
         throw ValidationError("Network.framework unavailable on this platform")
         #endif
@@ -98,6 +108,7 @@ struct NVMeOptions: ParsableArguments {
     func controller(subsystem: String) throws -> NVMeController {
         var config = NVMeControllerConfig(host: try identity(), subsystemNQN: subsystem)
         config.requestDigests = !noDigests
+        config.ioQueueCount = max(1, ioQueues)
         return NVMeController(config: config) { try await openTransport() }
     }
 }

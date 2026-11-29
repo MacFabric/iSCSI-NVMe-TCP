@@ -1,6 +1,33 @@
 {
-  "originHash" : "2e911582b290ee6af65b749b87f169f1b12ba94b2a75f043f3e624962933672a",
+  "originHash" : "67f51aed2d05fdd4b0798c4f6d87b2540b9cfc9ed29d3975ef01bdf5ff7261f1",
   "pins" : [
+    {
+      "identity" : "fabrickit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/MacFabric/FabricKit",
+      "state" : {
+        "revision" : "6b5a7b1f347698aa91b14654495f1a4383163da7",
+        "version" : "0.1.2"
+      }
+    },
+    {
+      "identity" : "iscsikit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/MacFabric/iSCSIKit",
+      "state" : {
+        "revision" : "1b7d5901654e16e7b541e04b77d65c81d859ffa2",
+        "version" : "0.1.2"
+      }
+    },
+    {
+      "identity" : "nvmekit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/MacFabric/NVMeKit",
+      "state" : {
+        "revision" : "43f7d2eb7d2fc203420eb57816b9cfb70b7a3990",
+        "version" : "0.1.2"
+      }
+    },
     {
       "identity" : "swift-argument-parser",
       "kind" : "remoteSourceControl",

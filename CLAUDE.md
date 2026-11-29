@@ -20,16 +20,8 @@ else turns the LUN (or namespace) into a block device. Two things follow from th
 ### Swift package — protocol core, daemon, CLIs
 
 ```sh
-swift build
-swift test                                # all four test targets
-swift test --filter iSCSIKitTests         # one target
-swift test --filter Digest                # regex over suite and test names
-swift test --filter NVMe                  # everything NVMe/TCP, unit and integration
 swift test --no-parallel                  # what CI runs
 ```
-
-Tests are swift-testing (`@Test` / `#expect`), not XCTest. Every target is in
-Swift 6 language mode.
 
 **CI runs `--no-parallel` deliberately.** Several tests bound real durations —
 `withDeadline` asserts a 100 ms deadline has fired 2 s later, the flush-policy
@@ -64,7 +56,7 @@ same-named build phases (two "Embed Dependencies" copy-files phases, one per
 embed destination) by Swift's per-process-randomized `Dictionary` iteration,
 so an unmodified `project.yml` can regenerate into a spuriously different
 `.pbxproj` — and CI, which does set the env var, uses it as its baseline.
-CI also pins xcodegen itself (2.46.0, in `scripts/install-build-tools.sh`,
+CI also pins xcodegen itself (2.47.0, in `scripts/install-build-tools.sh`,
 which the release job uses for `create-dmg` too); regenerate with that
 version, because a different xcodegen can rewrite the file just as well.
 
@@ -86,7 +78,7 @@ extension alone, for a SIP-off machine.
 The app builds against the macOS 27 SDK with a macOS 26.0 deployment target,
 so it still installs on 26. Anything newer than 26 must be availability-gated,
 which the compiler enforces against this SDK. CI (`ci.yml`, `release.yml`)
-runs on GitHub's `xcode-27` image with `DEVELOPER_DIR` pinned to Xcode 27.1,
+runs on GitHub's `xcode-27` image with `DEVELOPER_DIR` pinned to Xcode 27.2,
 and `scripts/release.sh` refuses any other SDK version. `FSKitSettingsLink`
 still reaches `FSClient.openFileSystemExtensionsSettings()` by selector, which
 dates from the 26-SDK build and is no longer required. Nothing in CI runs on
@@ -99,7 +91,6 @@ swift run iscsi-target-sim --port 3260 --capacity-mib 1024 &
 swift run iscsictl iscsi discover 127.0.0.1
 swift run iscsictl iscsi verify 127.0.0.1 --target iqn.2026-08.me.herko.sim:lun0 --write  # DESTRUCTIVE
 printf 'crash\n' | nc 127.0.0.1 3262      # target power loss with a dirty cache
-scripts/fuzz.sh 60                        # ASan fuzz of both PDU decoders
 
 # An EqualLogic-style group address: 3270 redirects every login to 3271.
 swift run iscsi-target-sim --port 3271 --control-port 0 &
@@ -111,9 +102,43 @@ swift run iscsictl nvme discover 127.0.0.1
 swift run iscsictl nvme verify 127.0.0.1 --subsystem nqn.2026-08.me.herko.sim:disk0 --write  # DESTRUCTIVE
 ```
 
-Against the NAS (TrueNAS SCALE 25.10, `nvmet` on 4420), `iscsictl nvme
+Against the NAS (TrueNAS 27, `nvmet` on 4420), `iscsictl nvme
 discover 192.168.20.1` is read-only; `verify --write` is not. The host NQN
 both commands print is what goes in the subsystem's allowed-hosts list.
+
+### The protocol packages
+
+The engines are MacFabric packages of their own, each with its unit tests,
+its integration suite against its own mock target, its ASan fuzz harness
+(`scripts/fuzz.sh`) and its own CI:
+
+- **FabricKit** — what both engines share: `ConnectionTransport`,
+  `NetworkTransport` with interface pinning, `MemoryPipe`, CRC32C,
+  `withDeadline`, the big-endian `Data` helpers, `BlockDeviceBackend`,
+  `SessionPolicy`/`SessionError`/`SessionEvent`. Its `FabricTestSupport`
+  product holds the mock targets' RAM disk, TCP listener and fault switches,
+  plus `testPolicy()`, `eventually` and `ConnectGate`.
+- **iSCSIKit** and **NVMeKit**, each re-exporting FabricKit (so `import
+  iSCSIKit` still brings `SessionPolicy` and friends), with `iSCSIMockTarget`
+  and `NVMeMockTarget` products that this repo's daemon tests and
+  `iscsi-target-sim` use.
+
+Versions are pinned twice, and both must move together. `Package.swift` takes
+an up-to-next-minor range and `Package.resolved` pins it for `swift test`;
+`apps/project.yml` names all three with `exactVersion`, because the app has no
+committed `Package.resolved` and Xcode would otherwise build whatever is
+newest. To ship a kit change: tag the kit (FabricKit first when it changed;
+iSCSIKit and NVMeKit name the FabricKit range they need), then here
+`swift package update`, the three `exactVersion` lines, and a regenerated
+`.pbxproj`.
+
+To change a kit and the app together, check the kit out beside this one and
+`swift package edit iSCSIKit --path ../iSCSIKit` (in Xcode, drag the folder
+into the project, which overrides the remote package). `swift package unedit`
+before committing; a `.package(path:)` must never be committed here. Tests in
+this repo still `@testable import` the kits, which works because SwiftPM builds
+dependencies with testing enabled in debug — but anything internal they reach
+is not API, and a kit release may move it.
 
 ### Releasing
 
@@ -150,20 +175,30 @@ LUN ──► FSKit file ──hdiutil (DiskImages2 opt-in on 27)──► /dev/
 LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Backend B, parked)
 ```
 
-- **`Sources/iSCSIKit` is transport-free and side-effect-free on purpose.** No
-  sockets, no filesystem, no policy — that is what makes every path unit-testable
-  and fuzzable, and what lets `MemoryPipe` stand in for TCP in tests. Keep new
-  I/O out of it.
-- **`Sources/NVMeKit` is the NVMe/TCP twin of iSCSIKit** under the same rules,
-  depending on iSCSIKit only for the transport, CRC32C, `withDeadline`, the
-  session policy and `BlockDeviceBackend`. The daemon tells the protocols
+- **iSCSIKit is transport-free and side-effect-free on purpose.** No
+  sockets of its own, no filesystem, no policy — that is what makes every path
+  unit-testable and fuzzable, and what lets `MemoryPipe` stand in for TCP in
+  tests. Keep new I/O out of it, and keep this app out of it too: an XPC
+  model, a bundle identifier or a sentence for the user belongs in
+  `InitiatorShared`, which is where 27 such files went when the engines moved
+  out (2026-11-15).
+- **NVMeKit is the NVMe/TCP twin of iSCSIKit** under the same rules. Both
+  depend on FabricKit for the transport, CRC32C, `withDeadline`, the session
+  policy and `BlockDeviceBackend`, and neither knows the other exists. An NVMe
+  queue reports its close reasons as `NVMeConnectionError`, which
+  `ISCSIError` words exactly as it does iSCSI's `ConnectionError`. The daemon tells the protocols
   apart by the target name's prefix — `nqn.` is NVMe — in `DaemonCore.login`
   and nowhere else; `TargetRecord.targetIQN` carries the NQN and `lun` the
   namespace ID, with **no stored discriminator** (a new non-optional key
   would make every existing `targets.json` undecodable). The host NQN is
-  derived from the platform UUID in `HostIdentity`; **never change that
-  derivation** — TrueNAS allowed-hosts lists key on it, exactly the way the
+  derived from the platform UUID in `HostIdentity` (here) through
+  `NVMeHostIdentity` (NVMeKit); **never change that derivation**, on either
+  side — TrueNAS allowed-hosts lists key on it, exactly the way the
   initiator-name change once broke the iSCSI ACLs.
+- **`InitiatorShared` is what the app, the daemon, the extension and
+  `iscsictl` share that is not protocol**: the XPC protocol and models,
+  `ISCSIError`, `MountpointTag`, the mount and attach helpers, auto-attach,
+  login-item policy, setup audit and the read cache.
 - **`iSCSIDaemon` is the daemon core as a library**; `iscsid` is a thin
   XPC/launchd launcher on top, so the interesting logic is testable.
 - **`iSCSIVolume` is the FSKit extension's data path without the FSKit** —
@@ -222,6 +257,13 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
 - **The attach path is unprivileged and lives in the app, not the daemon.**
   `mount -F` resolves the FSKit module through the user's `fskit_agent`; a root
   daemon's lookup goes to `fskitd`, which holds no third-party modules.
+- **A target can be attached as a raw device** (`TargetRecord.attachAsRawDevice`,
+  optional like every key added since 0.3.9): `hdiutil attach -nomount`
+  whatever the disk holds, always `hdiutil` and never DiskImages2, no unlock
+  and no `noatime` remount. It is for virtual machines, which open
+  `/dev/rdiskN` as the attaching account without root. The eject handler
+  ignores it, since nothing it mounted can be ejected, and `hdiutil detach`
+  refuses while a guest holds the device open.
 - **Writes default to Force Unit Access.** FSKit delivers no barrier signal, and
   an acknowledged write in a volatile target cache is a lie APFS acts on. Per
   target this can be relaxed to a 1–60 s timer or never; the interval bounds how
