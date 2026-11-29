@@ -118,10 +118,18 @@ struct VolumeDetailView: View {
             let values = try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [
                 .volumeTotalCapacityKey,
                 .volumeAvailableCapacityForImportantUsageKey,
+                .volumeAvailableCapacityKey,
                 .volumeLocalizedFormatDescriptionKey,
             ])
+            // "For important usage" is what Finder shows for APFS, with
+            // purgeable space counted free; on ExFAT, FAT and HFS+ it can be
+            // nil or 0, which would draw the volume full. There the plain
+            // free space is the answer.
+            let important = values?.volumeAvailableCapacityForImportantUsage
+            let available = important.flatMap { $0 > 0 ? $0 : nil }
+                ?? values?.volumeAvailableCapacity.map(Int64.init)
             return Usage(total: values?.volumeTotalCapacity.map(Int64.init),
-                         available: values?.volumeAvailableCapacityForImportantUsage,
+                         available: available,
                          format: values?.volumeLocalizedFormatDescription)
         }.value
     }

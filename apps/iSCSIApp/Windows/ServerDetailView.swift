@@ -54,13 +54,18 @@ struct ServerDetailView: View {
     private var offers: some View {
         switch server.state {
         case .unknown:
-            if model.serversAreEditable {
+            if model.isEditable(record) {
                 HStack(spacing: 8) {
                     Text(String(localized: "Not asked what it offers yet."))
                     Button(String(localized: "Ask Now")) { discover() }
                 }
-            } else {
+            } else if !model.serversAreEditable {
                 Text(String(localized: "The background service is from an older version, so this server can't be asked what it offers. Its saved targets are listed regardless."))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                // A stand-in (`AppModel.displayedServers`).
+                Text(AppModel.standInExplanation)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -178,15 +183,16 @@ struct ServerDetailView: View {
 
     private var buttons: some View {
         DetailButtons {
-            if model.serversAreEditable && !ServerRemoval.isAllowed(record, model: model) {
+            if model.isEditable(record) && !ServerRemoval.isAllowed(record, model: model) {
                 Text(String(localized: "Detach its targets to remove it."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Button(String(localized: "Remove Server…")) { removing = record }
                 .disabled(!ServerRemoval.isAllowed(record, model: model))
+            // A stand-in's reason is in the pane above.
             Button(String(localized: "Edit…")) { sheet = .editServer(record) }
-                .disabled(!model.serversAreEditable)
+                .disabled(!model.isEditable(record))
                 .help(model.serversAreEditable ? ""
                       : String(localized: "The background service needs updating before servers can be edited. Open Setup to reinstall it."))
         }
@@ -203,12 +209,13 @@ enum ServerRemoval {
         model.targets.filter { ServerMembership.owns(server, $0) }
     }
 
-    /// Not against a daemon too old to keep servers, and not while any of
+    /// Not against a daemon too old to keep servers, not for a stand-in the
+    /// daemon did not list (`AppModel.isEditable`), and not while any of
     /// its targets has an attachment, any layer of one, or an operation in
     /// flight: removing the record of a volume still up leaves nothing that
     /// can detach it.
     static func isAllowed(_ server: ServerRecord, model: AppModel) -> Bool {
-        model.serversAreEditable && !targets(of: server, model: model).contains { target in
+        model.isEditable(server) && !targets(of: server, model: model).contains { target in
             model.busy.contains(target.id)
                 || model.attachments.attachments.contains { $0.targetID == target.id }
         }
@@ -217,7 +224,11 @@ enum ServerRemoval {
 
 extension View {
     /// Asks before `AppModel.removeServer`, naming the saved targets that
-    /// go with the server.
+    /// go with the server. Setting `server` starts it: the lists are read
+    /// again first, so that the targets named are the ones the daemon will
+    /// remove — one saved since the last read (`iscsictl nvme add`, another
+    /// window) goes too — and the question is asked only of a server still
+    /// listed that may still be removed.
     func confirmingServerRemoval(of server: Binding<ServerRecord?>, model: AppModel) -> some View {
         modifier(ServerRemovalConfirmation(model: model, server: server))
     }
@@ -225,22 +236,39 @@ extension View {
 
 private struct ServerRemovalConfirmation: ViewModifier {
     @ObservedObject var model: AppModel
+    /// What Remove Server… asked to remove, until the lists are read again.
     @Binding var server: ServerRecord?
+    /// The server as listed after that read: what the question names, and
+    /// what is removed.
+    @State private var confirming: ServerRecord?
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(
-            server.map { String(localized: "Remove “\($0.title)”?") } ?? "",
-            isPresented: Binding(get: { server != nil }, set: { if !$0 { server = nil } }),
-            titleVisibility: .visible,
-            presenting: server
-        ) { server in
-            Button(removeTitle(server), role: .destructive) {
-                Task { await model.removeServer(server) }
+        content
+            .task(id: server?.id) {
+                guard let requested = server else { return }
+                // A failure is presented by the read itself.
+                let read = await model.rereadTargetList()
+                // Replaced by another server's Remove meanwhile: that one asks.
+                guard server?.id == requested.id else { return }
+                if read, let current = model.servers.first(where: { $0.id == requested.id }),
+                   ServerRemoval.isAllowed(current, model: model) {
+                    confirming = current
+                }
+                server = nil
             }
-            Button(String(localized: "Cancel"), role: .cancel) {}
-        } message: { server in
-            Text(message(server))
-        }
+            .confirmationDialog(
+                confirming.map { String(localized: "Remove “\($0.title)”?") } ?? "",
+                isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                titleVisibility: .visible,
+                presenting: confirming
+            ) { server in
+                Button(removeTitle(server), role: .destructive) {
+                    Task { await model.removeServer(server) }
+                }
+                Button(String(localized: "Cancel"), role: .cancel) {}
+            } message: { server in
+                Text(message(server))
+            }
     }
 
     private func removeTitle(_ server: ServerRecord) -> String {

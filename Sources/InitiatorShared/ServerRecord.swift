@@ -90,7 +90,20 @@ public enum ServerMembership {
     /// selection or an expanded row survives it. A daemon's ids are UUIDs,
     /// so none of these can be mistaken for one.
     public static func localGrouping(of targets: [TargetRecord]) -> [ServerRecord] {
-        implied(by: targets, existing: []) { "" }.map { server in
+        standIns(for: targets, missingFrom: [])
+    }
+
+    /// Display-only servers for the saved targets no server in `listed`
+    /// owns, keyed as `localGrouping` keys them: what the window draws such
+    /// targets under, so that none is hidden — an attached one with its
+    /// Detach least of all. `listed` misses them when the server list failed
+    /// while the targets were read, or was read before them, and is empty
+    /// against a daemon too old to keep servers, where these are the whole
+    /// `localGrouping`. Never to be sent to the daemon: it knows none of
+    /// these ids, and it stores a new server under the id it is sent.
+    public static func standIns(for targets: [TargetRecord],
+                                missingFrom listed: [ServerRecord]) -> [ServerRecord] {
+        implied(by: targets, existing: listed) { "" }.map { server in
             var keyed = server
             keyed.id = (server.isNVMe ? "nvme://" : "iscsi://")
                 + "\(server.host.lowercased()):\(server.port)"

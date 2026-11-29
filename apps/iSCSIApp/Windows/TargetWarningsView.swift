@@ -100,7 +100,7 @@ struct TargetWarningsView: View {
     /// reaches this app.
     @ViewBuilder
     private func credentialsOffer(_ record: TargetRecord) -> some View {
-        if model.serversAreEditable, !record.isNVMe,
+        if model.isEditable(server.record), !record.isNVMe,
            let user = server.record.chapUser, !user.isEmpty, record.chapUser != user {
             DetailWarning(
                 .todo,

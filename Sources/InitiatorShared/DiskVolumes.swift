@@ -144,3 +144,34 @@ public enum UnmountOutcome: Equatable, Sendable {
         imageListed ?? true
     }
 }
+
+/// A disk that went with nothing to say so. The eject handler starts only
+/// from an unmount notification and asks again 1 s and 3 s after it, which
+/// misses two ways a disk goes: every volume unmounted in the app and the
+/// disk then ejected in Disk Utility or with `hdiutil detach`, which posts
+/// no unmount at all; and a Finder eject whose image detach lands after the
+/// last look. Either leaves the FSKit mount and its session up. So
+/// `reconcile`, which runs on every return to the front, takes the rest
+/// down for an attachment whose disk it has seen go, as the eject handler
+/// would have.
+public enum UnnoticedEject {
+    /// Whether to take down what is left of an attachment `reconcile` is
+    /// about to list with no device.
+    ///
+    /// - `hadDevice`: the list being replaced had a device for it. An
+    ///   attach that never got as far as one stays, for the user's Detach.
+    /// - `isRawDevice`: left alone, as the eject handler leaves it.
+    /// - `operationInFlight`: an attach, a detach or anything else under
+    ///   way on it. An attach still coming up is not finished with the image.
+    /// - `imageListed`: `UnmountOutcome.imageListed`, nil when `hdiutil` did
+    ///   not answer, which is no evidence (`UnmountOutcome.deviceStillAttached`).
+    /// - `deviceNodeExists`: whether the device node the list had is still
+    ///   there. A node that outlives the image's entry is a list that has not
+    ///   caught up, or the number taken by another disk: no proof either way.
+    public static func detachesTheRest(hadDevice: Bool, isRawDevice: Bool,
+                                       operationInFlight: Bool, imageListed: Bool?,
+                                       deviceNodeExists: Bool) -> Bool {
+        guard hadDevice, !isRawDevice, !operationInFlight else { return false }
+        return !UnmountOutcome.deviceStillAttached(imageListed: imageListed) && !deviceNodeExists
+    }
+}

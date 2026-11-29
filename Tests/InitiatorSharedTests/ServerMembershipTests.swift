@@ -125,6 +125,41 @@ struct ServerMembershipTests {
         #expect(Set(servers.map(\.id)).count == 3)
     }
 
+    // MARK: - Stand-ins, for targets the listed servers miss
+
+    /// A list read before the targets, or one that failed, misses servers:
+    /// their targets are drawn under stand-ins, keyed as the app's own
+    /// grouping keys them.
+    @Test func standInsCoverOnlyTargetsNoListedServerOwns() {
+        let listed = [ServerRecord(id: "6F1C…", host: "NAS.local", port: 3260, isNVMe: false)]
+        let targets = [Self.iscsi("a"), Self.iscsi("b", host: "backup.lan"),
+                       Self.nvme("n"), Self.iscsi("c", host: "backup.lan")]
+
+        let standIns = ServerMembership.standIns(for: targets, missingFrom: listed)
+
+        #expect(standIns.map(\.host) == ["backup.lan", "nas.local"])
+        #expect(standIns.map(\.isNVMe) == [false, true])
+        let grouped = ServerMembership.localGrouping(of: targets)
+        #expect(Set(standIns.map(\.id)).isSubset(of: Set(grouped.map(\.id))))
+        #expect(standIns.allSatisfy { server in targets.contains { ServerMembership.owns(server, $0) } })
+    }
+
+    @Test func noStandInsWhenTheListedServersOwnEveryTarget() {
+        let listed = [ServerRecord(id: "a", host: "nas.local", port: 3260, isNVMe: false),
+                      ServerRecord(id: "b", host: "nas.local", port: 4420, isNVMe: true)]
+        #expect(ServerMembership.standIns(for: [Self.iscsi("a"), Self.nvme("n")],
+                                          missingFrom: listed).isEmpty)
+    }
+
+    /// With no list at all, the stand-ins are the app's whole grouping, ids
+    /// and all: what the window draws against a daemon that keeps no servers.
+    @Test func standInsForNoListedServerAreTheLocalGrouping() {
+        let targets = [Self.iscsi("a"), Self.nvme("n", host: "192.168.20.1"),
+                       Self.iscsi("b", host: "NAS.local")]
+        #expect(ServerMembership.standIns(for: targets, missingFrom: [])
+                == ServerMembership.localGrouping(of: targets))
+    }
+
     @Test func titleFallsBackToHost() {
         #expect(ServerRecord(id: "s", host: "nas.local", port: 3260, isNVMe: false).title == "nas.local")
         #expect(ServerRecord(id: "s", displayName: "", host: "nas.local", port: 3260, isNVMe: false).title == "nas.local")

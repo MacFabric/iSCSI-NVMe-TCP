@@ -8,8 +8,9 @@
 //  Add saves the server and asks it what it offers before closing. When the
 //  ask fails the sheet stays, with the reason inline and the fields to fix
 //  in front of the user, as Discover showed a failed search; Add Anyway then
-//  keeps the server as saved, and Cancel takes it away again. Edit saves,
-//  closes, and asks with the sidebar showing it.
+//  keeps the server as saved, and Cancel takes it away again — unless a
+//  target has been saved at its address meanwhile, which would go with it.
+//  Edit saves, closes, and asks with the sidebar showing it.
 //
 
 import SwiftUI
@@ -109,7 +110,9 @@ struct ServerEditor: View {
     private var createdHere: Bool { existing == nil && saved?.id == newID }
 
     private var canSubmit: Bool {
-        model.serversAreEditable && !isWorking && form.hasAddress && sameAsAnother == nil
+        // An existing server only as the daemon listed it, never a stand-in.
+        model.serversAreEditable && (existing.map(model.isEditable) ?? true)
+            && !isWorking && form.hasAddress && sameAsAnother == nil
             && !form.secretTooShort(typed: chapSecret)
             && !form.credentialIncomplete(typedSecret: chapSecret, hasStoredSecret: hasStoredSecret)
     }
@@ -327,12 +330,24 @@ struct ServerEditor: View {
         chapSecret = ""
     }
 
+    /// Takes away the server this sheet created, if any — never one that
+    /// was there before, which a save at its address updates rather than
+    /// adds — and only while it owns no saved target (`ServerForm
+    /// .serverCancelRemoves`). Removing a server removes its targets and
+    /// their secrets, so the lists are read again first: a target saved at
+    /// its address while the sheet was open stays, and so does the server.
     private func cancel() {
         work?.cancel()
-        // Only a server this sheet created — never one that was there
-        // before, which a save at its address updates rather than adds.
-        if existing == nil, let created = model.servers.first(where: { $0.id == newID }) {
-            Task { await model.removeServer(created) }
+        if createdHere {
+            let id = newID
+            Task {
+                // Unread is unknown: the server stays.
+                guard await model.rereadTargetList(),
+                      let created = ServerForm.serverCancelRemoves(
+                        createdUnder: id, servers: model.servers, targets: model.targets)
+                else { return }
+                await model.removeServer(created)
+            }
         }
         dismiss()
     }

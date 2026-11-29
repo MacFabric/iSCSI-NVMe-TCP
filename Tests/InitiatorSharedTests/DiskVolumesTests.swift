@@ -277,4 +277,50 @@ struct DiskVolumesTests {
                                      deviceStillAttached: UnmountOutcome.deviceStillAttached(
                                         imageListed: nil)) == .refreshVolumes)
     }
+
+    // MARK: - A disk that went with nothing to say so
+
+    private func detachesTheRest(hadDevice: Bool = true, isRawDevice: Bool = false,
+                                 operationInFlight: Bool = false, imageListed: Bool? = false,
+                                 deviceNodeExists: Bool = false) -> Bool {
+        UnnoticedEject.detachesTheRest(hadDevice: hadDevice, isRawDevice: isRawDevice,
+                                       operationInFlight: operationInFlight,
+                                       imageListed: imageListed,
+                                       deviceNodeExists: deviceNodeExists)
+    }
+
+    /// Every volume unmounted in the app, then the disk ejected in Disk
+    /// Utility or with `hdiutil detach`; or a Finder eject whose image
+    /// detach came after the last look.
+    @Test("a disk that had a device and is positively gone has the rest taken down")
+    func aDiskPositivelyGoneIsTakenDown() {
+        #expect(detachesTheRest())
+    }
+
+    @Test("an hdiutil that did not answer, or still lists the image, is no evidence")
+    func onlyAnAnswerThatLacksTheImageCounts() {
+        #expect(!detachesTheRest(imageListed: nil))
+        #expect(!detachesTheRest(imageListed: true))
+    }
+
+    /// The device node outliving the image's entry is a list that has not
+    /// caught up, or the number taken by another disk: either way not proof.
+    @Test("a device node still there keeps it")
+    func aDeviceNodeStillThereKeepsIt() {
+        #expect(!detachesTheRest(deviceNodeExists: true))
+    }
+
+    /// An attach that did not get as far as a device stays for the user's
+    /// Detach; one still coming up, or anything else under way on the
+    /// target, is left to finish.
+    @Test("never one that had no device, or with an operation under way")
+    func neverWithoutADeviceOrMidOperation() {
+        #expect(!detachesTheRest(hadDevice: false))
+        #expect(!detachesTheRest(operationInFlight: true))
+    }
+
+    @Test("a raw device is left alone, as the eject handler leaves it")
+    func aRawDeviceIsLeftAlone() {
+        #expect(!detachesTheRest(isRawDevice: true))
+    }
 }

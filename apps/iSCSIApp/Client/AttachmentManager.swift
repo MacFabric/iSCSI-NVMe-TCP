@@ -42,10 +42,16 @@ struct Attachment: Identifiable, Equatable, Sendable {
     /// as `diskutil` lists them (`DiskVolumes`). Empty while there is no
     /// device.
     var volumes: [VolumeInfo]
+    /// Mount points of the disk's volumes whose device nothing could name:
+    /// `hdiutil` reports them mounted while `diskutil` could not be read and
+    /// the mount table does not have them (`mountedVolumes`). Never rows —
+    /// with no device there is nothing Mount or Unmount could name — but
+    /// mounted all the same, so they count wherever `volumePaths` does.
+    var unidentifiedMountPoints: [String] = []
     /// Where the user's data actually appears. Empty when the LUN is blank,
     /// carries a filesystem macOS will not mount, or has every volume
     /// unmounted.
-    var volumePaths: [String] { volumes.compactMap(\.mountPoint) }
+    var volumePaths: [String] { volumes.compactMap(\.mountPoint) + unidentifiedMountPoints }
     /// The FSKit mount's source URL, kept for an orphan: with no record
     /// behind it, this is the only thing that says what it is.
     var mountSource: String? = nil
@@ -102,9 +108,11 @@ struct Attachment: Identifiable, Equatable, Sendable {
     struct Layers: Sendable {
         let device: String?
         let volumes: [VolumeInfo]
+        /// As `Attachment.unidentifiedMountPoints`.
+        let unidentifiedMountPoints: [String]
         let fskitMountPoint: String?
 
-        var volumePaths: [String] { volumes.compactMap(\.mountPoint) }
+        var volumePaths: [String] { volumes.compactMap(\.mountPoint) + unidentifiedMountPoints }
 
         var description: String {
             var parts: [String] = []
@@ -268,11 +276,22 @@ final class AttachmentManager: ObservableObject {
     private var ejectChecks: [String: Task<Void, Never>] = [:]
     /// Detaches under way, by tag, counted because two can overlap (a Detach
     /// tap and a Finder eject). While one runs it takes the rest down, so
-    /// `settle` and the second look start no other and schedule no look.
+    /// `settle`, the second look and `reconcile` start no other and schedule
+    /// no look.
     private var detachesInFlight: [String: Int] = [:]
+    /// Attaches under way, by tag. Until one returns, the image can come and
+    /// go as part of it (`attachUnmountedIfLocked`, a stale device replaced),
+    /// so `reconcile` takes nothing of it down.
+    private var attachesInFlight: [String: Int] = [:]
 
     private func isDetaching(_ tag: String) -> Bool { detachesInFlight[tag] != nil }
     private func isListed(_ tag: String) -> Bool { attachments.contains { $0.tag == tag } }
+
+    private func detachBegan(_ tag: String) { detachesInFlight[tag, default: 0] += 1 }
+    private func detachEnded(_ tag: String) {
+        let left = (detachesInFlight[tag] ?? 1) - 1
+        detachesInFlight[tag] = left > 0 ? left : nil
+    }
 
     init() {
         // A Finder eject takes down the APFS volume and disk image but leaves
@@ -349,7 +368,7 @@ final class AttachmentManager: ObservableObject {
             // and so would a second detach beside one already under way.
             ejectChecks.removeValue(forKey: owner.tag)?.cancel()
             guard !isDetaching(owner.tag) else { return }
-            await detachTheRest(of: owner, after: path)
+            await detachTheRest(of: owner, after: "a Finder eject of \(path)")
         }
     }
 
@@ -380,7 +399,7 @@ final class AttachmentManager: ObservableObject {
                     continue
                 case .detachTheRest:
                     attachLog.notice("the disk under \(path, privacy: .public) was gone by the look \(offset.description, privacy: .public) after its unmount: ejected after all")
-                    await detachTheRest(of: owner, after: path)
+                    await detachTheRest(of: owner, after: "a Finder eject of \(path)")
                     return
                 }
             }
@@ -409,8 +428,8 @@ final class AttachmentManager: ObservableObject {
     }
 
     /// The disk under a volume we put there has gone: take down what is left
-    /// underneath it.
-    private func detachTheRest(of orphan: Attachment, after path: String) async {
+    /// underneath it. `cause`, for the log: what took the disk.
+    private func detachTheRest(of orphan: Attachment, after cause: String) async {
         // detach() tolerates layers already gone, so one path handles both
         // Finder ejects and the Detach button. `performDetach`, not `detach`:
         // this runs inside a second look too, and must not cancel it.
@@ -425,13 +444,28 @@ final class AttachmentManager: ObservableObject {
             // and every disk client on the Mac with it.
             guard let left = attachments.first(where: { $0.tag == orphan.tag }),
                   left.volumePaths.isEmpty else { return }
-            attachLog.notice("after a Finder eject of \(path, privacy: .public): forcing the layers beneath it")
+            attachLog.notice("after \(cause, privacy: .public): forcing the layers beneath it")
             do { try await performDetach(tag: orphan.tag, force: true) } catch {
-                attachLog.error("after a Finder eject of \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                attachLog.error("after \(cause, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         } catch {
             // Left listed, for the Detach button to try again.
-            attachLog.error("after a Finder eject of \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            attachLog.error("after \(cause, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// `reconcile` has seen an attachment's disk go with nothing noticed
+    /// when it went (`UnnoticedEject`): the rest goes as after a Finder
+    /// eject. Counted as a detach from this moment, not from when the task
+    /// gets to run, so that nothing — a second reconcile, a notification —
+    /// starts another meanwhile.
+    private func detachTheRestUnnoticed(_ attachment: Attachment, device: String) {
+        let tag = attachment.tag
+        detachBegan(tag)
+        attachLog.notice("\(device, privacy: .public) of \(tag, privacy: .public) is gone with no unmount noticed: taking down the rest")
+        Task {
+            defer { detachEnded(tag) }
+            await detachTheRest(of: attachment, after: "\(device) went unnoticed")
         }
     }
 
@@ -485,6 +519,8 @@ final class AttachmentManager: ObservableObject {
             guard generation == attachmentsGeneration else { continue }
             guard let index = attachments.firstIndex(where: { $0.tag == tag }) else { return }
             attachments[index].volumes = read.volumes
+            // `diskutil` named every volume this time.
+            attachments[index].unidentifiedMountPoints = []
             attachments[index].lockedVolumes = read.locked
             attachmentsGeneration &+= 1
             return
@@ -562,6 +598,11 @@ final class AttachmentManager: ObservableObject {
         let hidden = Self.hiddenDirectory(tag: tag)
         let hiddenPath = hidden.path
         let imagePath = hidden.appendingPathComponent("lun0.img").path
+        attachesInFlight[tag, default: 0] += 1
+        defer {
+            let left = (attachesInFlight[tag] ?? 1) - 1
+            attachesInFlight[tag] = left > 0 ? left : nil
+        }
         // `-t iSCSI` is the FSKit module's short name, not a protocol; the
         // scheme only names the protocol for anyone reading the mount table,
         // and the daemon decides from the target name.
@@ -695,6 +736,7 @@ final class AttachmentManager: ObservableObject {
         // can be mounted and unmounted, mounted or not.
         var served: ImageAttachEngine?
         var volumes: [VolumeInfo] = []
+        var unidentified: [String] = []
         if let device = probe.device {
             let (engine, listed) = await Task.detached {
                 (Self.attachedEngine(forImage: imagePath), Self.volumes(ofDevice: device))
@@ -712,7 +754,7 @@ final class AttachmentManager: ObservableObject {
             } else {
                 // Never "nothing mounted" after a mount that worked.
                 attachLog.error("diskutil could not be read after attaching \(device, privacy: .public); listing what hdiutil reports mounted")
-                volumes = Self.mountedVolumes(at: probe.volumes)
+                (volumes, unidentified) = Self.mountedVolumes(at: probe.volumes)
             }
         }
 
@@ -721,6 +763,7 @@ final class AttachmentManager: ObservableObject {
         // detachable.
         let attachment = Attachment(tag: tag, targetID: targetID, hiddenPath: hiddenPath,
                                     device: probe.device, volumes: volumes,
+                                    unidentifiedMountPoints: unidentified,
                                     isBlank: probe.isBlank, lockedVolumes: probe.locked,
                                     isRawDevice: raw, engine: served)
         attachments.removeAll { $0.tag == tag }
@@ -760,11 +803,8 @@ final class AttachmentManager: ObservableObject {
     /// `detach`'s body, without the cancel: `detachTheRest`'s two calls,
     /// so the look running them is not cancelled before its forced retry.
     private func performDetach(tag: String, force: Bool = false) async throws {
-        detachesInFlight[tag, default: 0] += 1
-        defer {
-            let left = (detachesInFlight[tag] ?? 1) - 1
-            detachesInFlight[tag] = left > 0 ? left : nil
-        }
+        detachBegan(tag)
+        defer { detachEnded(tag) }
         let hidden = Self.hiddenDirectory(tag: tag)
         let hiddenPath = hidden.path
         let imagePath = hidden.appendingPathComponent("lun0.img").path
@@ -785,6 +825,7 @@ final class AttachmentManager: ObservableObject {
             if let index = attachments.firstIndex(where: { $0.tag == tag }) {
                 attachments[index].device = left.device
                 attachments[index].volumes = left.volumes
+                attachments[index].unidentifiedMountPoints = left.unidentifiedMountPoints
             }
         } else {
             attachments.removeAll { $0.tag == tag }
@@ -832,8 +873,10 @@ final class AttachmentManager: ObservableObject {
         let device = attachedDevice(forImage: image)
         let fskitMounted = isMounted(mountPoint)
         guard device != nil || fskitMounted else { return nil }
-        return Attachment.Layers(device: device,
-                                 volumes: device.map { volumesOrMounted(ofDevice: $0) } ?? [],
+        let contents: (volumes: [VolumeInfo], unidentified: [String]) =
+            device.map { volumesOrMounted(ofDevice: $0) } ?? ([], [])
+        return Attachment.Layers(device: device, volumes: contents.volumes,
+                                 unidentifiedMountPoints: contents.unidentified,
                                  fskitMountPoint: fskitMounted ? mountPoint : nil)
     }
 
@@ -841,7 +884,14 @@ final class AttachmentManager: ObservableObject {
     ///
     /// Runs at launch and whenever the app returns to the foreground, because
     /// the user can eject in Finder and nothing tells us.
-    func reconcile(targets: [TargetRecordView]) async {
+    ///
+    /// An attachment whose disk it finds gone with nothing noticed when it
+    /// went has the rest taken down as the eject handler would have
+    /// (`UnnoticedEject`): only one the list had a device for, never a raw
+    /// device, and never while anything is under way on it — a detach, an
+    /// attach of its own, or what `operationsInFlight` names: target ids and
+    /// orphan tags with an operation in flight (`AppModel.busy`).
+    func reconcile(targets: [TargetRecordView], operationsInFlight: Set<String>) async {
         // Two phases, split by what can block. Resolving tags and asking
         // `getmntinfo(MNT_NOWAIT)` whether our mount points exist touches no
         // filesystem, so it stays on the main actor. Probing each attachment
@@ -889,30 +939,66 @@ final class AttachmentManager: ObservableObject {
                 hiddenPath: entry.on, imagePath: entry.on + "/lun0.img", source: entry.from))
         }
         let probes = candidates
-        let found = await Task.detached { () -> [Attachment] in
+        // The devices the list being replaced has. One of them missing from
+        // this probe is asked about again below, for `UnnoticedEject`.
+        let hadDevices = Dictionary(attachments.compactMap { attachment in
+            attachment.device.map { (attachment.tag, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        struct Vanished: Sendable { let device: String, imageListed: Bool?, nodeExists: Bool }
+        let (found, vanished) = await Task.detached { () -> ([Attachment], [String: Vanished]) in
             let devices = probes.map { Self.attachedDevice(forImage: $0.imagePath) }
             // One pair of `diskutil` listings serves every disk.
             let listings = devices.contains { $0 != nil } ? Self.diskListings() : nil
             if listings == nil, devices.contains(where: { $0 != nil }) {
                 attachLog.error("diskutil could not be read; listing what hdiutil reports mounted")
             }
-            return zip(probes, devices).map { candidate, device in
-                let volumes = device.map { Self.volumesOrMounted(ofDevice: $0, in: listings) } ?? []
+            // `attachedDevice` reads a failed `hdiutil` as no device, so a
+            // device it no longer finds is asked about in three values: only
+            // an answer that lacks the image is evidence it went.
+            var vanished: [String: Vanished] = [:]
+            for (candidate, device) in zip(probes, devices) where device == nil {
+                guard let had = hadDevices[candidate.tag] else { continue }
+                vanished[candidate.tag] = Vanished(
+                    device: had, imageListed: Self.imageListed(candidate.imagePath),
+                    nodeExists: FileManager.default.fileExists(atPath: had))
+            }
+            let found = zip(probes, devices).map { candidate, device -> Attachment in
+                let contents: (volumes: [VolumeInfo], unidentified: [String]) =
+                    device.map { Self.volumesOrMounted(ofDevice: $0, in: listings) } ?? ([], [])
                 return Attachment(
                     tag: candidate.tag, targetID: candidate.targetID,
                     hiddenPath: candidate.hiddenPath, device: device,
-                    volumes: volumes,
+                    volumes: contents.volumes,
+                    unidentifiedMountPoints: contents.unidentified,
                     mountSource: candidate.source,
                     lockedVolumes: candidate.isRawDevice ? [] : Self.lockedVolumes(
-                        device: device, ifNoneOf: volumes.compactMap(\.mountPoint)),
+                        device: device,
+                        ifNoneOf: contents.volumes.compactMap(\.mountPoint) + contents.unidentified),
                     isRawDevice: candidate.isRawDevice,
                     engine: device == nil ? nil : Self.attachedEngine(forImage: candidate.imagePath))
             }
+            return (found, vanished)
         }.value
         // Someone mutated the list while we were probing (a detach, an attach,
-        // or a newer reconcile). Their state is fresher than ours; leave it.
+        // or a newer reconcile). Their state is fresher than ours; leave it,
+        // and what this probe saw go with it.
         guard generation == attachmentsGeneration else { return }
+        let replaced = attachments
         attachments = found
+        for attachment in found {
+            guard let seen = vanished[attachment.tag],
+                  let before = replaced.first(where: { $0.tag == attachment.tag }) else { continue }
+            let busy = isDetaching(attachment.tag) || attachesInFlight[attachment.tag] != nil
+                || operationsInFlight.contains(attachment.tag)
+                || (!attachment.targetID.isEmpty && operationsInFlight.contains(attachment.targetID))
+            if UnnoticedEject.detachesTheRest(
+                hadDevice: before.device != nil,
+                isRawDevice: before.isRawDevice || attachment.isRawDevice,
+                operationInFlight: busy, imageListed: seen.imageListed,
+                deviceNodeExists: seen.nodeExists) {
+                detachTheRestUnnoticed(attachment, device: seen.device)
+            }
+        }
     }
 
     // MARK: - Asking the system
@@ -1193,31 +1279,49 @@ final class AttachmentManager: ObservableObject {
     /// `volumes(ofDevice:in:)`, or when `diskutil` cannot be read, what
     /// `hdiutil` reports mounted (`mountedVolumes`), so that one failed read
     /// does not make a mounted volume look like none — to the check before a
-    /// forced detach above all. When `hdiutil` cannot be read either, this
-    /// is empty, and does say "nothing mounted".
+    /// forced detach above all. A mounted volume whose device cannot be
+    /// named comes back among `unidentified`, not as a volume. When `hdiutil`
+    /// cannot be read either, both are empty: no answer, which reads exactly
+    /// like nothing mounted, and the check before a forced detach cannot
+    /// tell the two apart.
     nonisolated private static func volumesOrMounted(
         ofDevice device: String, in listings: (list: Data, apfs: Data)?
-    ) -> [VolumeInfo] {
-        volumes(ofDevice: device, in: listings) ?? mountedVolumes(at: mountPoints(ofDevice: device))
+    ) -> (volumes: [VolumeInfo], unidentified: [String]) {
+        if let listed = volumes(ofDevice: device, in: listings) { return (listed, []) }
+        return mountedVolumes(at: mountPoints(ofDevice: device))
     }
 
-    nonisolated private static func volumesOrMounted(ofDevice device: String) -> [VolumeInfo] {
+    nonisolated private static func volumesOrMounted(
+        ofDevice device: String
+    ) -> (volumes: [VolumeInfo], unidentified: [String]) {
         volumesOrMounted(ofDevice: device, in: diskListings())
     }
 
     /// Mounted volumes from their mount points alone, for when `diskutil`
     /// cannot be read. The device comes from the mount table (`disk9s1` for
-    /// `/dev/disk9s1`) and is empty only when the table does not have it; the
-    /// name is the mount point's last component. What is not mounted cannot
-    /// be known this way, and is left out until the next read.
-    nonisolated private static func mountedVolumes(at paths: [String]) -> [VolumeInfo] {
+    /// `/dev/disk9s1`), and the name is the mount point's last component. A
+    /// mount point the table does not have is no volume — Unmount would have
+    /// no device to name, and an empty one would collide as a row's id —
+    /// and comes back alone, in `unidentified`, since it is still mounted.
+    /// What is not mounted cannot be known this way, and is left out until
+    /// the next read.
+    nonisolated private static func mountedVolumes(
+        at paths: [String]
+    ) -> (volumes: [VolumeInfo], unidentified: [String]) {
         let table = mountTable()
-        return paths.map { path in
-            let node = table.first { $0.on == path && $0.from.hasPrefix("/dev/") }?.from
-            return VolumeInfo(device: node.map(Attachment.diskIdentifier) ?? "",
-                              name: URL(fileURLWithPath: path).lastPathComponent,
-                              mountPoint: path)
+        var volumes: [VolumeInfo] = []
+        var unidentified: [String] = []
+        for path in paths {
+            guard let node = table.first(where: { $0.on == path && $0.from.hasPrefix("/dev/") })?.from
+            else {
+                unidentified.append(path)
+                continue
+            }
+            volumes.append(VolumeInfo(device: Attachment.diskIdentifier(node),
+                                      name: URL(fileURLWithPath: path).lastPathComponent,
+                                      mountPoint: path))
         }
+        return (volumes, unidentified)
     }
 
     nonisolated private static func isMounted(_ path: String) -> Bool {

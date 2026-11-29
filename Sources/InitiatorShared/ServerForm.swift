@@ -86,4 +86,22 @@ public struct ServerForm: Equatable, Sendable {
     public func credentialIncomplete(typedSecret: String, hasStoredSecret: Bool) -> Bool {
         !isNVMe && !trimmedUser.isEmpty && typedSecret.isEmpty && !hasStoredSecret
     }
+
+    /// What Cancel in Add Server takes away again: the server listed under
+    /// `id`, the one the sheet sent its new server under — so one the sheet
+    /// created, since a save at a saved server's address keeps that server's
+    /// id — and only while no saved target is at its address. nil: Cancel
+    /// leaves what is saved alone.
+    ///
+    /// The daemon's delete is the server with every target it owns and their
+    /// secrets, so `servers` and `targets` must be read afresh: a target
+    /// saved there while the sheet was open (`iscsictl nvme add`, say) would
+    /// otherwise go with the server, unasked.
+    public static func serverCancelRemoves(createdUnder id: String, servers: [ServerRecord],
+                                           targets: [TargetRecord]) -> ServerRecord? {
+        guard let created = servers.first(where: { $0.id == id }),
+              !targets.contains(where: { ServerMembership.owns(created, $0) })
+        else { return nil }
+        return created
+    }
 }

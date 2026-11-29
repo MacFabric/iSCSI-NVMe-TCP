@@ -127,7 +127,7 @@ struct MainWindow: View {
                   let orphan = tree.orphans.first(where: { $0.tag == tag }) {
             OrphanDetailView(model: model, orphan: orphan)
                 .id(selection)
-        } else if model.servers.isEmpty && tree.orphans.isEmpty {
+        } else if tree.sections.isEmpty && tree.orphans.isEmpty {
             emptyWindow
         } else {
             ContentUnavailableView(

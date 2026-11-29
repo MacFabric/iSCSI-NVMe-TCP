@@ -100,6 +100,38 @@ struct SidebarTreeTests {
         #expect(tree.sections[0].servers[0].targets.isEmpty)
     }
 
+    /// What the app draws, so that a list of servers older than the targets,
+    /// or none at all, hides no saved target — an attached one least of all,
+    /// whose row is where its Detach is.
+    @Test func standInsDrawEveryTargetTheListedServersMiss() {
+        let targets = [Self.record("t1"), Self.record("t2", name: Self.nameB, host: "elsewhere")]
+        let attached = AttachmentSummary(tag: "tag2", targetID: "t2", title: "", device: "disk8",
+                                         volumes: [Self.volume("disk8s1")])
+        for listed in [[Self.server], []] {
+            let servers = listed + ServerMembership.standIns(for: targets, missingFrom: listed)
+            let tree = SidebarTree.build(servers: servers, targets: targets, discovery: [:],
+                                         attachments: [attached])
+            #expect(tree.target(.target("t1")) != nil)
+            #expect(tree.target(.target("t2"))?.isAttached == true)
+            #expect(tree.contains(.volume(tag: "tag2", device: "disk8s1")))
+        }
+    }
+
+    /// Stand-ins give way to the daemon's servers on the next list that
+    /// succeeds: their ids differ, so a stand-in's selection goes, and a
+    /// target's stays.
+    @Test func aStandInsSelectionGoesWhenTheListArrives() throws {
+        let targets = [Self.record("t1")]
+        let before = SidebarTree.build(
+            servers: ServerMembership.standIns(for: targets, missingFrom: []), targets: targets,
+            discovery: [:], attachments: [])
+        let after = SidebarTree.build(servers: [Self.server], targets: targets, discovery: [:],
+                                      attachments: [])
+        let standIn = try #require(before.sections.first?.servers.first?.id)
+        #expect(after.selection(keeping: standIn, from: before) == nil)
+        #expect(after.selection(keeping: .target("t1"), from: before) == .target("t1"))
+    }
+
     @Test func volumesAppearOnlyUnderAnAttachedNonRawTarget() {
         let vols = [Self.volume("disk8s1"), Self.volume("disk8s2")]
         func rows(_ a: AttachmentSummary) -> SidebarTree.TargetNode {

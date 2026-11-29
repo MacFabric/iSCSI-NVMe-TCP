@@ -94,6 +94,49 @@ struct ServerFormTests {
             .interfaceFallback == false)
     }
 
+    // MARK: - What Add Server's Cancel removes
+
+    private let created = ServerRecord(id: "sheet-id", host: "nas.local", port: 3260, isNVMe: false)
+
+    private func target(host: String = "nas.local", port: UInt16 = 3260,
+                        name: String = "iqn.2026-08.me.herko:disk0") -> TargetRecord {
+        TargetRecord(id: "t-\(host)-\(port)-\(name)", displayName: "disk0", host: host, port: port,
+                     targetIQN: name, lun: name.hasPrefix("nqn.") ? 1 : 0)
+    }
+
+    @Test("Cancel removes the server the sheet created while it owns no saved target")
+    func cancelRemovesWhatTheSheetCreated() {
+        let others = [target(host: "backup.lan"), target(port: 3261),
+                      target(port: 3260, name: "nqn.2026-08.me.herko:disk0")]
+        #expect(ServerForm.serverCancelRemoves(createdUnder: "sheet-id", servers: [created],
+                                               targets: []) == created)
+        // Elsewhere, on another port, or of the other protocol: not its own.
+        #expect(ServerForm.serverCancelRemoves(createdUnder: "sheet-id", servers: [created],
+                                               targets: others) == created)
+    }
+
+    /// Removing a server removes every target it owns and their secrets.
+    /// One saved at its address while the sheet was open — `iscsictl nvme
+    /// add`, another window — would go with it unasked.
+    @Test("Cancel keeps the server once a saved target is at its address")
+    func cancelKeepsAServerThatOwnsATarget() {
+        #expect(ServerForm.serverCancelRemoves(createdUnder: "sheet-id", servers: [created],
+                                               targets: [target()]) == nil)
+        #expect(ServerForm.serverCancelRemoves(createdUnder: "sheet-id", servers: [created],
+                                               targets: [target(host: "NAS.LOCAL")]) == nil)
+    }
+
+    /// A save at a saved server's address keeps that server's id, so a
+    /// server not listed under the sheet's own id was there before it.
+    @Test("Cancel never removes a server the sheet did not create")
+    func cancelKeepsAServerSavedBefore() {
+        let before = ServerRecord(id: "6F1C-daemon", host: "nas.local", port: 3260, isNVMe: false)
+        #expect(ServerForm.serverCancelRemoves(createdUnder: "sheet-id", servers: [before],
+                                               targets: []) == nil)
+        #expect(ServerForm.serverCancelRemoves(createdUnder: "sheet-id", servers: [],
+                                               targets: []) == nil)
+    }
+
     @Test("a saved server's fields save as that server, unchanged")
     func editingRoundTrips() {
         let saved = ServerRecord(id: "s1", displayName: "Backup", host: "backup.lan", port: 3261,

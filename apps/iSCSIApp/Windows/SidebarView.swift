@@ -101,10 +101,11 @@ struct SidebarView: View {
         Binding(
             get: { expandedServers?.contains(serverID) ?? true },
             set: { expand in
-                var ids = expandedServers ?? Set(model.servers.map(\.id))
+                let shown = model.displayedServers.map(\.id)
+                var ids = expandedServers ?? Set(shown)
                 if expand { ids.insert(serverID) } else { ids.remove(serverID) }
                 // A removed server is not worth remembering.
-                ids.formIntersection(model.servers.map(\.id))
+                ids.formIntersection(shown)
                 expandedServerList = ids.sorted().joined(separator: "\n")
                 if expand, (model.discovery[serverID] ?? .unknown) == .unknown {
                     Task { await model.discover(serverID) }
@@ -114,12 +115,13 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func serverMenu(_ server: SidebarTree.ServerNode) -> some View {
+        // Not on a stand-in for a server the daemon did not list.
         Button(String(localized: "Refresh")) {
             Task { await model.discover(server.record.id) }
         }
-        .disabled(!model.serversAreEditable || server.state.isAsking)
+        .disabled(!model.isEditable(server.record) || server.state.isAsking)
         Button(String(localized: "Edit Server…")) { sheet = .editServer(server.record) }
-            .disabled(!model.serversAreEditable)
+            .disabled(!model.isEditable(server.record))
         Button(String(localized: "Remove Server…"), role: .destructive) {
             removingServer = server.record
         }

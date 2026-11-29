@@ -5940,6 +5940,22 @@
         }
       }
     },
+    "The background service did not list this server when last asked, so it can't be asked what it offers, edited or removed until it does. Its saved targets are listed regardless.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El servicio en segundo plano no mostró este servidor la última vez que se consultó, así que no se puede consultar lo que ofrece, editar ni eliminar hasta que lo muestre. Sus destinos guardados se muestran de todos modos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次查询时后台服务未列出此服务器，因此在它列出之前，无法查询此服务器提供的内容，也无法编辑或移除它。其已保存的目标仍会列出。"
+          }
+        }
+      }
+    },
     "The background service is from an older version": {
       "localizations": {
         "es": {

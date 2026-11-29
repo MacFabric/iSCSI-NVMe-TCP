@@ -20,7 +20,7 @@ final class AppModel: ObservableObject {
     let setup = SetupCoordinator()
     let attachments = AttachmentManager()
     let updates = UpdateController()
-    /// The Sessions screen's traffic chart, sampling while Settings has it on.
+    /// The Traffic window's chart, sampling while Settings has it on.
     let traffic = TrafficMonitor()
 
     private var cancellables: Set<AnyCancellable> = []
@@ -111,8 +111,10 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var targets: [TargetRecord] = []
-    /// The saved servers, every saved target under one of them; read in the
-    /// same pass as `targets`.
+    /// The saved servers as the daemon last listed them, read in the same
+    /// pass as `targets`: the only servers ever sent back to it. Empty
+    /// against a daemon too old to keep any, and until a list succeeds. The
+    /// window draws `displayedServers`.
     @Published private(set) var servers: [ServerRecord] = []
     /// Each server's last answer to "what do you offer", by server id. In
     /// memory only, and asked only on request (`discover`, `discoverAll`):
@@ -129,9 +131,28 @@ final class AppModel: ObservableObject {
     /// failed list is reported as itself.
     @Published private(set) var serversAreEditable = false
 
+    /// The servers the window draws: `servers`, then a stand-in for each
+    /// saved target none of them owns (`ServerMembership.standIns`), so that
+    /// no saved target is hidden — an attached one with its Detach least of
+    /// all. Against a daemon too old to keep servers the stand-ins are all
+    /// there is; with a current one they cover a server list that failed, or
+    /// was read before the targets, until the next list succeeds. Display
+    /// only (`isEditable`).
+    var displayedServers: [ServerRecord] {
+        servers + ServerMembership.standIns(for: targets, missingFrom: servers)
+    }
+
+    /// Whether `server` can be asked what it offers, edited or removed: the
+    /// daemon answers the server calls and listed it. A stand-in cannot. The
+    /// daemon knows none of their ids, and it would store a server sent
+    /// under one as a new server.
+    func isEditable(_ server: ServerRecord) -> Bool {
+        serversAreEditable && servers.contains { $0.id == server.id }
+    }
+
     /// What the window's sidebar draws.
     var tree: SidebarTree {
-        SidebarTree.build(servers: servers, targets: targets, discovery: discovery,
+        SidebarTree.build(servers: displayedServers, targets: targets, discovery: discovery,
                           attachments: attachments.attachments.map(\.summary))
     }
     /// Target reads under way: a whole `refresh`, its setup pass included —
@@ -263,7 +284,7 @@ final class AppModel: ObservableObject {
             // gate and Uninstall all read this list, and a relaunch after an
             // update often finds setup unsatisfied with volumes still up.
             // Without targets they show as orphans, which can be detached.
-            await attachments.reconcile(targets: targets)
+            await attachments.reconcile(targets: targets, operationsInFlight: busy)
             return false
         }
         return await readTargets(reportingErrors: reportingErrors)
@@ -282,7 +303,7 @@ final class AppModel: ObservableObject {
             try await readTargetList(reportingErrors: reportingErrors)
             hasReadTargets = true
             sessions = try await DaemonConnection.sessions()
-            await attachments.reconcile(targets: targets)
+            await attachments.reconcile(targets: targets, operationsInFlight: busy)
             for attachment in attachments.attachments where attachment.device != nil {
                 autoAttachFailures[attachment.targetID] = nil
             }
@@ -294,18 +315,35 @@ final class AppModel: ObservableObject {
     }
 
     /// The saved targets, then the servers they sit under. Always the two
-    /// together: the tree draws a target only under its server, and saving
-    /// a target at a new address is what makes the daemon add one.
+    /// together: the tree draws a target under its server, and saving a
+    /// target at a new address is what makes the daemon add one.
     private func readTargetList(reportingErrors: Bool = true) async throws {
         targets = try await DaemonConnection.listTargets()
         await readServers(reportingErrors: reportingErrors)
     }
 
-    /// The servers: the daemon's when it keeps them, otherwise grouped here
-    /// from `targets`, read-only. A failure is reported on its own and fails
-    /// nothing else: the targets attach without their servers, and the
-    /// login-time run waits on the target read. A failed list leaves the
-    /// servers last read.
+    /// The saved targets and servers read again now, for a question that
+    /// names them or a decision that rests on them: Remove Server…'s
+    /// confirmation, Add Server's Cancel. false, with why presented, when
+    /// the targets could not be read; a failed server list is presented on
+    /// its own and leaves the servers last read.
+    @discardableResult
+    func rereadTargetList() async -> Bool {
+        do {
+            try await readTargetList()
+            return true
+        } catch {
+            present(error, doing: String(localized: "Reading your targets"))
+            return false
+        }
+    }
+
+    /// The servers: the daemon's when it keeps them, otherwise none, and
+    /// the window groups the targets itself, read-only (`displayedServers`).
+    /// A failure is reported on its own and fails nothing else: the targets
+    /// attach without their servers, and the login-time run waits on the
+    /// target read. A failed list leaves the servers last read, and the
+    /// window draws any target they miss under a stand-in.
     private func readServers(reportingErrors: Bool) async {
         do {
             // Fetched when Setup has not asked yet: the gate on the server
@@ -321,7 +359,11 @@ final class AppModel: ObservableObject {
                 discovery = discovery.filter { saved.contains($0.key) }
                 discoveryAsks = discoveryAsks.filter { saved.contains($0.key) }
             } else {
-                servers = ServerMembership.localGrouping(of: targets)
+                // None of the daemon's: the stand-ins `displayedServers`
+                // adds are the whole grouping. Kept out of `servers`, so a
+                // daemon updated while the app runs, whose first list then
+                // fails, is never sent one of them.
+                servers = []
                 discovery = [:]
                 discoveryAsks = [:]
             }
@@ -396,6 +438,15 @@ final class AppModel: ObservableObject {
     /// the user later must not silently bring back a removed credential.
     func saveServer(_ server: ServerRecord,
                     secret: String?) async -> Result<ServerRecord, PresentableError> {
+        let doing = String(localized: "Saving “\(server.title)”")
+        // A stand-in is never offered for editing (`isEditable`); this is the
+        // same rule for anything that gets past that. A new server's id is
+        // the editor's own, and no stand-in has it.
+        if !servers.contains(where: { $0.id == server.id }),
+           displayedServers.contains(where: { $0.id == server.id }) {
+            return .failure(PresentableError(title: doing, message: Self.standInExplanation,
+                                             suggestion: nil))
+        }
         // The editor locks the address while a target of the server is in
         // use; this is the same rule for anything that gets past it. Moving
         // the server rewrites its targets' address, which is what the app
@@ -414,7 +465,6 @@ final class AppModel: ObservableObject {
                     suggestion: String(localized: "Detach them, then edit the server. Nothing was saved.")))
             }
         }
-        let doing = String(localized: "Saving “\(server.title)”")
         let stored: ServerRecord
         do {
             stored = try await DaemonConnection.saveServer(server)
@@ -450,6 +500,13 @@ final class AppModel: ObservableObject {
         let doing = String(localized: "Removing “\(server.title)”")
         guard serversAreEditable else {
             present(DaemonConnection.needsNewerDaemon, doing: doing)
+            return
+        }
+        // Never offered for a stand-in (`isEditable`): the daemon would
+        // refuse an id it does not know, as changed.
+        guard servers.contains(where: { $0.id == server.id }) else {
+            lastError = PresentableError(title: doing, message: Self.standInExplanation,
+                                         suggestion: nil)
             return
         }
         let owned = targets.filter { ServerMembership.owns(server, $0) }
@@ -540,6 +597,12 @@ final class AppModel: ObservableObject {
               !attachments.attachments.contains(where: { $0.targetID == stored.id })
         else { return }
         await attach(stored)
+    }
+
+    /// Why a stand-in server (`displayedServers`) can't be asked, edited or
+    /// removed: for its detail pane, and for anything that tries.
+    static var standInExplanation: String {
+        String(localized: "The background service did not list this server when last asked, so it can't be asked what it offers, edited or removed until it does. Its saved targets are listed regardless.")
     }
 
     /// “A”, “B” and “C”, for a message naming targets.

@@ -145,7 +145,7 @@ final class Uninstaller: ObservableObject {
         // attach already under way would still finish behind this step.
         try await waitForAttachesInFlight()
         // Fresh, not whatever the last foreground refresh saw.
-        await model.attachments.reconcile(targets: model.targets)
+        await model.attachments.reconcile(targets: model.targets, operationsInFlight: model.busy)
         let attached = model.attachments.attachments
 
         var detached = 0
