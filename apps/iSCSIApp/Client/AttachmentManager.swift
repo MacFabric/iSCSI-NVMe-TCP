@@ -257,6 +257,16 @@ final class AttachmentManager: ObservableObject {
     private var unmountObserver: NSObjectProtocol?
     private var mountObserver: NSObjectProtocol?
 
+    /// When an unmount leaves the disk attached, the disk may still be on its
+    /// way out: a Finder eject unmounts a disk image's volumes before it
+    /// detaches the image, and the notification can come in between. So the
+    /// disk is asked about again at these times after the notification, and
+    /// one gone by then was ejected after all. Two looks, then nothing.
+    private static let ejectRechecks: [Duration] = [.seconds(1), .seconds(3)]
+    /// The pending second look per attachment tag (`lookAgainForEject`): at
+    /// most one, since a newer unmount replaces it.
+    private var ejectChecks: [String: Task<Void, Never>] = [:]
+
     init() {
         // A Finder eject takes down the APFS volume and disk image but leaves
         // the FSKit mount — and the iSCSI session behind it — running until
@@ -282,14 +292,16 @@ final class AttachmentManager: ObservableObject {
 
     /// A volume we put there has gone. That is the disk going only if the
     /// disk went with it: Unmount leaves the disk attached, while ejecting it
-    /// in Finder takes the disk image away too (`UnmountOutcome`). The app's
-    /// own `unmount` lands here as well, and the disk it leaves attached is
-    /// what keeps that from becoming a detach.
+    /// in Finder takes the disk image away too (`UnmountOutcome`), sometimes
+    /// a moment after this notification (`ejectRechecks`). The app's own
+    /// `unmount` lands here as well, and the disk it leaves attached — still
+    /// there at every look — is what keeps that from becoming a detach.
     private func volumeDisappeared(at path: String) {
         // Not ours: most notifications are for other disks, and stop here.
         guard let owner = attachments.first(where: { $0.volumePaths.contains(path) })
         else { return }
-        Task { await settle(owner, afterChangeAt: path) }
+        let noticed = ContinuousClock.now
+        Task { await settle(owner, afterChangeAt: path, unmountNoticedAt: noticed) }
     }
 
     /// A volume has been mounted. If it is on one of our disks — by Mount
@@ -307,20 +319,61 @@ final class AttachmentManager: ObservableObject {
     }
 
     /// What a mount or unmount of one of `owner`'s volumes means
-    /// (`UnmountOutcome`), done.
-    private func settle(_ owner: Attachment, afterChangeAt path: String) async {
-        let image = Self.hiddenDirectory(tag: owner.tag).appendingPathComponent("lun0.img").path
-        // `hdiutil info` is a subprocess: off the main actor.
-        let stillAttached = await Task.detached { Self.attachedDevice(forImage: image) != nil }.value
+    /// (`UnmountOutcome`), done. `unmountNoticedAt`: when an unmount was
+    /// noticed; nil for a mount, which needs no second look.
+    private func settle(_ owner: Attachment, afterChangeAt path: String,
+                        unmountNoticedAt noticed: ContinuousClock.Instant? = nil) async {
         switch UnmountOutcome.after(isOurVolume: true, isRawDevice: owner.isRawDevice,
-                                    deviceStillAttached: stillAttached) {
+                                    deviceStillAttached: await Self.isImageAttached(tag: owner.tag)) {
         case .ignore:
             return
         case .refreshVolumes:
             await refreshVolumes(tag: owner.tag)
+            if let noticed { lookAgainForEject(of: owner, after: path, noticed: noticed) }
         case .detachTheRest:
+            // Already decided: a pending second look would only detach twice.
+            ejectChecks.removeValue(forKey: owner.tag)?.cancel()
             await detachTheRest(of: owner, after: path)
         }
+    }
+
+    /// The second look after an unmount that left the disk attached: at each
+    /// of `ejectRechecks` after the notification, the same rule with the
+    /// disk asked about again, and `.detachTheRest` the moment it is gone.
+    /// Stops when the attachment leaves the list (a Detach, a reconcile), or
+    /// when a newer unmount of it replaces this look.
+    private func lookAgainForEject(of owner: Attachment, after path: String,
+                                   noticed: ContinuousClock.Instant) {
+        let tag = owner.tag
+        ejectChecks.removeValue(forKey: tag)?.cancel()
+        ejectChecks[tag] = Task {
+            // Replaced: the newer look owns the entry.
+            defer { if !Task.isCancelled { ejectChecks[tag] = nil } }
+            for offset in Self.ejectRechecks {
+                do { try await Task.sleep(until: noticed + offset, clock: .continuous) } catch { return }
+                guard attachments.contains(where: { $0.tag == tag }) else { return }
+                let stillAttached = await Self.isImageAttached(tag: tag)
+                guard !Task.isCancelled else { return }
+                switch UnmountOutcome.after(isOurVolume: true, isRawDevice: owner.isRawDevice,
+                                            deviceStillAttached: stillAttached) {
+                case .ignore:
+                    return
+                case .refreshVolumes:
+                    continue
+                case .detachTheRest:
+                    attachLog.notice("the disk under \(path, privacy: .public) was gone by the look \(offset.description, privacy: .public) after its unmount: ejected after all")
+                    await detachTheRest(of: owner, after: path)
+                    return
+                }
+            }
+        }
+    }
+
+    /// Whether `hdiutil info` lists the attachment's image as attached; asked
+    /// off the main actor, since it is a subprocess.
+    private static func isImageAttached(tag: String) async -> Bool {
+        let image = hiddenDirectory(tag: tag).appendingPathComponent("lun0.img").path
+        return await Task.detached { attachedDevice(forImage: image) != nil }.value
     }
 
     /// The disk under a volume we put there has gone: take down what is left
