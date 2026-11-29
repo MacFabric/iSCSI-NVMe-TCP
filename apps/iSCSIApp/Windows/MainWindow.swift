@@ -19,7 +19,6 @@ struct MainWindow: View {
     @ObservedObject var model: AppModel
     @State private var selection: SidebarID?
     @State private var sheet: Sheet?
-    @Environment(\.openSettings) private var openSettings
 
     init(model: AppModel) {
         self.model = model
@@ -164,17 +163,12 @@ struct MainWindow: View {
         if !model.isReady && !model.isAwaitingFirstRead {
             WindowBanner(title: String(localized: "Setup needs attention"),
                          message: String(localized: "Nothing can be attached until it is finished."),
-                         openSetup: openSetup)
+                         openSetup: { model.showSetup() })
         } else if model.isReady && model.hasReadTargets && !model.serversAreEditable {
             WindowBanner(title: String(localized: "The background service is from an older version"),
                          message: String(localized: "Servers can't be added or asked what they offer until it is reinstalled. Your saved targets still attach."),
-                         openSetup: openSetup)
+                         openSetup: { model.showSetup() })
         }
-    }
-
-    private func openSetup() {
-        // Task 10: `model.showSetup()`, which opens Settings on its Setup tab.
-        openSettings()
     }
 
     // MARK: - Sheets
@@ -183,9 +177,9 @@ struct MainWindow: View {
     private func content(for sheet: Sheet) -> some View {
         switch sheet {
         case .addServer(let nvme):
-            ServerEditorPlaceholder(server: nil, isNVMe: nvme)
+            ServerEditor(model: model, server: nil, nvme: nvme, onAdded: show)
         case .editServer(let server):
-            ServerEditorPlaceholder(server: server, isNVMe: server.isNVMe)
+            ServerEditor(model: model, server: server, nvme: server.isNVMe)
         case .addTarget:
             TargetEditor(model: model, target: nil)
         case .editTarget(let target):
@@ -193,6 +187,13 @@ struct MainWindow: View {
         case .adoptAndEdit(let offered, let server):
             AdoptingTargetEditor(model: model, offered: offered, server: server)
         }
+    }
+
+    /// A server just added, expanded and selected, so what it offers is in
+    /// view under it.
+    private func show(_ server: ServerRecord) {
+        SidebarView.expand(serverID: server.id)
+        selection = .server(server.id)
     }
 }
 
@@ -286,27 +287,5 @@ private struct AdoptingTargetEditor: View {
 
     var body: some View {
         TargetEditor(model: model, adopting: record, from: server)
-    }
-}
-
-/// Stands in for the server editor until Task 10 builds it
-/// (`ServerEditor(model:server:nvme:)`), so the Add Server and Edit Server
-/// sheets have something to show.
-private struct ServerEditorPlaceholder: View {
-    let server: ServerRecord?
-    let isNVMe: Bool
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(String(localized: "Adding and editing servers isn't available in this build yet."))
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 360)
     }
 }

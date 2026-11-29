@@ -82,13 +82,12 @@ struct MenuBarContent: View {
 
     /// Not an error, and deliberately not styled as one: an unfinished setup is
     /// the expected state on a new install, and the useful thing is a way in
-    /// rather than a warning.
+    /// rather than a warning. It leads to Settings' Setup tab, where the
+    /// work is.
     private var setupBanner: some View {
         Button {
             MenuBarWindow.close()
-            DockIcon.prepareForWindow()
-            openWindow(id: "main")
-            NSApp.activate(ignoringOtherApps: true)
+            model.showSetup()
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)

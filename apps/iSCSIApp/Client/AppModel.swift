@@ -167,6 +167,15 @@ final class AppModel: ObservableObject {
     /// focus the way any app's does. The auto-attach run's does not: it ends
     /// at a moment nobody chose, perhaps mid-sentence in another app.
     var mainWindowTakesFocus = false
+    /// A request to show Setup: Settings, on its Setup tab. Set by
+    /// `showSetup`; `MenuBarLabel` opens Settings and clears it, for the
+    /// same reason it opens the main window — `openSettings` exists only
+    /// inside a view.
+    @Published var wantsSetup = false
+    /// Whether that request takes the focus, as `mainWindowTakesFocus` says
+    /// for the window: a click does, and so does Setup opening with a window
+    /// that took it; Setup opening with the auto-attach run's window does not.
+    var setupTakesFocus = false
     /// Marked targets the login-time run could not attach, by target id. Set
     /// when the run ends; cleared for a target once it attaches by any path, or
     /// when the user removes it or unchecks it.
@@ -179,6 +188,15 @@ final class AppModel: ObservableObject {
     lazy var autoAttacher = AutoAttacher(model: self)
 
     var isReady: Bool { setup.isReady }
+
+    /// Shows Setup: the banner's Open Setup, the menu bar's "Finish setting
+    /// up", and Setup opening by itself with the main window. The tab is
+    /// stored first, so Settings opens on it, or moves to it if it is open.
+    func showSetup(takingFocus: Bool = true) {
+        UserDefaults.standard.set(SettingsTab.setup.rawValue, forKey: SettingsTab.storageKey)
+        setupTakesFocus = takingFocus
+        wantsSetup = true
+    }
 
     /// The app was launched as a login item: attach what is marked, with
     /// nothing on screen. Sparkle waits for the run — an update alert is a
@@ -371,12 +389,17 @@ final class AppModel: ObservableObject {
     /// Saves a server and its discovery secret, then reads the lists again:
     /// an address change moves the server's saved targets with it. Returns
     /// the server as stored — a new one at a saved server's address takes
-    /// that server's id — or nil when anything failed, which is presented.
+    /// that server's id — or why it was not, which is **not** presented: the
+    /// server editor shows it inline, with the fields to fix still in front
+    /// of the user, where an alert from the window would wait behind the
+    /// editor's sheet. A failure after the server itself was saved (its
+    /// secret) leaves it saved and listed.
     ///
     /// `secret`: nil leaves the stored one, "" deletes it. A server with no
     /// CHAP user keeps no secret, as a target with none keeps none: re-adding
     /// the user later must not silently bring back a removed credential.
-    func saveServer(_ server: ServerRecord, secret: String?) async -> ServerRecord? {
+    func saveServer(_ server: ServerRecord,
+                    secret: String?) async -> Result<ServerRecord, PresentableError> {
         // The editor locks the address while a target of the server is in
         // use; this is the same rule for anything that gets past it. Moving
         // the server rewrites its targets' address, which is what the app
@@ -389,35 +412,35 @@ final class AppModel: ObservableObject {
                 ServerMembership.owns(old, $0.target) && ($0.attachment != nil || $0.session != nil)
             }
             if !inUse.isEmpty {
-                lastError = PresentableError(
+                return .failure(PresentableError(
                     title: String(localized: "“\(old.title)” has targets in use"),
                     message: String(localized: "Its address and port can't change while these are attached: \(Self.quotedNames(inUse.map(\.target))). Moving a server moves its targets, and the app finds their mounted volumes by their address."),
-                    suggestion: String(localized: "Detach them, then edit the server. Nothing was saved."))
-                return nil
+                    suggestion: String(localized: "Detach them, then edit the server. Nothing was saved.")))
             }
         }
-        var stored: ServerRecord?
+        let doing = String(localized: "Saving “\(server.title)”")
+        let stored: ServerRecord
+        do {
+            stored = try await DaemonConnection.saveServer(server)
+        } catch {
+            return .failure(Self.presentable(error, title: doing))
+        }
         var failure: Error?
         do {
-            let saved = try await DaemonConnection.saveServer(server)
-            stored = saved
             if let secret, !secret.isEmpty {
-                try await DaemonConnection.setServerCHAPSecret(serverID: saved.id, secret: secret)
+                try await DaemonConnection.setServerCHAPSecret(serverID: stored.id, secret: secret)
             } else if secret != nil {
-                try await DaemonConnection.deleteServerCHAPSecret(serverID: saved.id)
-            } else if saved.chapUser?.isEmpty ?? true {
-                try? await DaemonConnection.deleteServerCHAPSecret(serverID: saved.id)
+                try await DaemonConnection.deleteServerCHAPSecret(serverID: stored.id)
+            } else if stored.chapUser?.isEmpty ?? true {
+                try? await DaemonConnection.deleteServerCHAPSecret(serverID: stored.id)
             }
         } catch {
             failure = error
         }
         // Whatever was saved, even when its secret then failed.
-        if stored != nil { await readTargets(reportingErrors: true) }
-        if let failure {
-            present(failure, doing: String(localized: "Saving “\(server.title)”"))
-            return nil
-        }
-        return stored
+        await readTargets(reportingErrors: true)
+        if let failure { return .failure(Self.presentable(failure, title: doing)) }
+        return .success(stored)
     }
 
     /// Removes a server, every saved target it owns and all their secrets,
@@ -877,7 +900,8 @@ final class AppModel: ObservableObject {
     }
 }
 
-struct PresentableError: Identifiable {
+/// An `Error` only so that `saveServer` can return one in a `Result`.
+struct PresentableError: Identifiable, Error {
     let id = UUID()
     let title: String
     let message: String

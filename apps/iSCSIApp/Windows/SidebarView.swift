@@ -18,7 +18,19 @@ struct SidebarView: View {
     /// The expanded servers' ids, one per line; nil until the first time
     /// one is expanded or collapsed, which shows every server expanded:
     /// after updating, the targets people had are where they can see them.
-    @AppStorage("SidebarExpandedServers") private var expandedServerList: String?
+    @AppStorage(Self.expandedServersKey) private var expandedServerList: String?
+    private static let expandedServersKey = "SidebarExpandedServers"
+
+    /// Shows a server's targets, without asking it anything: for a server
+    /// just added, which has been asked already. With nothing stored, every
+    /// server is expanded, this one included.
+    static func expand(serverID: String, in defaults: UserDefaults = .standard) {
+        guard let stored = defaults.string(forKey: expandedServersKey) else { return }
+        var ids = Set(stored.split(separator: "\n").map(String.init))
+        guard ids.insert(serverID).inserted else { return }
+        defaults.set(ids.sorted().joined(separator: "\n"), forKey: expandedServersKey)
+    }
+
     /// Attached targets whose volumes are hidden. Open by default, as Disk
     /// Utility shows a disk's volumes; not remembered across launches.
     @State private var collapsedTargets: Set<SidebarID> = []

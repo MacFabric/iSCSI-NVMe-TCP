@@ -9,18 +9,34 @@
 //  chart's two settings take effect through `TrafficMonitor`, which watches
 //  them: nothing here has to call it.
 //
+//  The tab shown is a stored value rather than the view's own state, so that
+//  the app can open Settings on Setup (`AppModel.showSetup`) by writing it
+//  first: a window already open on General moves to Setup as the value
+//  changes, and one about to open opens there.
+//
 
 import ServiceManagement
 import SwiftUI
 
+enum SettingsTab: String {
+    case general, setup
+    static let storageKey = "SettingsSelectedTab"
+}
+
 struct SettingsView: View {
+    let model: AppModel
+    @AppStorage(SettingsTab.storageKey) private var tab: SettingsTab = .general
+
     var body: some View {
-        TabView {
-            Tab(String(localized: "General"), systemImage: "gearshape") {
+        TabView(selection: $tab) {
+            Tab(String(localized: "General"), systemImage: "gearshape", value: SettingsTab.general) {
                 GeneralSettingsView()
+                    .frame(width: 480)
+            }
+            Tab(String(localized: "Setup"), systemImage: "checklist", value: SettingsTab.setup) {
+                SetupSettingsView(model: model)
             }
         }
-        .frame(width: 480)
     }
 }
 
