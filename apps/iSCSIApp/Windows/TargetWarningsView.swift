@@ -16,6 +16,8 @@ struct TargetWarningsView: View {
     @ObservedObject var model: AppModel
     let node: SidebarTree.TargetNode
     let server: SidebarTree.ServerNode
+    /// Use These Credentials asks before it replaces a saved secret.
+    @State private var confirmingCredentials = false
 
     private var record: TargetRecord? { node.record }
     private var row: AppModel.Row? {
@@ -111,12 +113,24 @@ struct TargetWarningsView: View {
                     String(localized: "“\(server.record.title)” lists its targets as “\(user)”, and this target signs in as “\($0)”.")
                 } ?? String(localized: "“\(server.record.title)” lists its targets as “\(user)”, and this target signs in without CHAP.")
             ) {
-                Button(String(localized: "Use These Credentials")) {
-                    var cleared = record
-                    cleared.chapUser = nil
-                    Task { await model.save(cleared, secret: nil, fromServer: server.record) }
+                // Asked first: the daemon copies the server's secret over
+                // the target's own and the old one is not kept, and the two
+                // pairs differ on purpose on many targets.
+                Button(String(localized: "Use These Credentials…")) {
+                    confirmingCredentials = true
                 }
                 .disabled(row?.isBusy == true)
+                .alert(String(localized: "Replace the credentials saved for “\(record.displayName)”?"),
+                       isPresented: $confirmingCredentials) {
+                    Button(String(localized: "Replace"), role: .destructive) {
+                        var cleared = record
+                        cleared.chapUser = nil
+                        Task { await model.save(cleared, secret: nil, fromServer: server.record) }
+                    }
+                    Button(String(localized: "Cancel"), role: .cancel) {}
+                } message: {
+                    Text(String(localized: "The target will sign in as “\(user)”, with the secret “\(server.record.title)” lists its targets with. The secret saved for it now is not kept, and getting it back means typing it again. Targets often use other credentials than discovery on purpose: if this one attaches as it is, leave it."))
+                }
             }
         }
     }

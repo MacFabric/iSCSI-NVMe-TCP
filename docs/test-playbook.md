@@ -767,7 +767,9 @@ The app's mount, unmount, eject and detach lines are category `attach`.
     is a plain target. *Not yet run.*
 24. **Use These Credentials.** A target saved with another CHAP user than
     its server's. *Expected:* the detail names both users; Use These
-    Credentials saves it with the server's, and it attaches. *Not yet run.*
+    Credentials… asks first, naming the user and saying the saved secret is
+    not kept; Cancel changes nothing and the target still attaches with its
+    own; Replace saves it with the server's, and it attaches. *Not yet run.*
 25. **When servers are asked.** Watch the daemon's log. *Expected:* opening
     the window asks every server once; coming to the front asks none;
     expanding a server never asked asks it, with a spinner, then its targets;

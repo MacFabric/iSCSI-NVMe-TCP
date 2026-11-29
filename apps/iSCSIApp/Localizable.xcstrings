@@ -6772,18 +6772,66 @@
         }
       }
     },
-    "Use These Credentials": {
+    "The target will sign in as “%1$@”, with the secret “%2$@” lists its targets with. The secret saved for it now is not kept, and getting it back means typing it again. Targets often use other credentials than discovery on purpose: if this one attaches as it is, leave it.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usar estas credenciales"
+            "value": "El destino iniciará sesión como “%1$@”, con el secreto con el que “%2$@” lista sus destinos. El secreto guardado ahora no se conserva, y recuperarlo significa escribirlo de nuevo. Los destinos suelen usar a propósito credenciales distintas de las de descubrimiento: si este se conecta tal como está, déjelo."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用这些凭据"
+            "value": "目标将以“%1$@”登录，并使用“%2$@”列出其目标时所用的密钥。当前为它存储的密钥不会保留，要恢复只能重新输入。目标常常有意使用与发现不同的凭据：如果它现在可以挂载，请保持原样。"
+          }
+        }
+      }
+    },
+    "Replace the credentials saved for “%@”?": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Reemplazar las credenciales guardadas de “%@”?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要替换为“%@”存储的凭据吗？"
+          }
+        }
+      }
+    },
+    "Replace": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reemplazar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换"
+          }
+        }
+      }
+    },
+    "Use These Credentials…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar estas credenciales…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用这些凭据…"
           }
         }
       }

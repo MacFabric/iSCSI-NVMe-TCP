@@ -1871,6 +1871,13 @@ call carries one of their ids.
 
 ## 24. Use These Credentials replaces a working secret, and is offered where nothing is wrong (build 60, 2026-11-28)
 
+**Half settled, 2026-11-29, by the owner's ruling: it asks first.** The
+button is Use These Credentials… and an alert names the user the target
+will sign in as, says the saved secret is not kept, and says the two pairs
+often differ on purpose; Replace or Cancel. **Still open:** the offer itself
+stays on a target whose credentials differ from discovery's by design. Not
+run on a VM. What follows is the finding as first recorded.
+
 A target saved with another CHAP user than its server's discovery user
 shows a warning in its detail pane with Use These Credentials
 (`TargetWarningsView.credentialsOffer`). The button saves the target from
