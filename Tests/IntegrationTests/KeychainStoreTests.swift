@@ -195,6 +195,38 @@ struct KeychainStoreTests {
         }
     }
 
+    // MARK: Discovery secrets
+
+    @Test func serverAndTargetSecretsWithTheSameIDAreSeparate() throws {
+        try withFake { _ in
+            try KeychainStore.store("t-secret", for: "x", owner: testOwner)
+            try KeychainStore.storeServerSecret("s-secret", for: "x", owner: testOwner)
+            #expect(KeychainStore.chapSecret(for: "x", owner: testOwner) == "t-secret")
+            #expect(try KeychainStore.serverSecret(for: "x", owner: testOwner) == "s-secret")
+            try KeychainStore.deleteServerSecret(for: "x", owner: testOwner)
+            #expect(try KeychainStore.serverSecret(for: "x", owner: testOwner) == nil)
+            #expect(KeychainStore.chapSecret(for: "x", owner: testOwner) == "t-secret")
+        }
+    }
+
+    /// Clients choose target ids, so no id, however it is spelled, may name a
+    /// server's item.
+    @Test func aTargetIDCannotReachAServerSecret() throws {
+        try withFake { _ in
+            try KeychainStore.storeServerSecret("s-secret", for: "x", owner: testOwner)
+            for id in ["x", "discovery:x", "server:x"] {
+                #expect(KeychainStore.chapSecret(for: id, owner: testOwner) == nil)
+            }
+            #expect(KeychainStore.chapSecret(for: "x", owner: testOwner, kind: .mutual) == nil)
+        }
+    }
+
+    @Test func deletingAMissingServerSecretDoesNotThrow() throws {
+        try withFake { _ in
+            try KeychainStore.deleteServerSecret(for: "never-stored", owner: testOwner)
+        }
+    }
+
     // MARK: Through the XPC service
 
     private func service() -> (ISCSIXPCService, TargetStore) {

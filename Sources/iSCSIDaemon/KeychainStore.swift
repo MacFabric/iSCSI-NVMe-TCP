@@ -272,6 +272,45 @@ public enum KeychainStore {
         try deleteCHAPSecret(for: targetID, owner: owner, kind: .mutual)
         try initiator.get()
     }
+
+    // MARK: Discovery secrets
+
+    /// `service(for: owner) + ".discovery"` — a separate service, so no
+    /// target id, whatever a client chose, can name a server's item. A prefix
+    /// on the account name would not do: target ids are free text, and the
+    /// account space under `service(for:)` is theirs.
+    public static func serverService(for owner: uid_t) -> String {
+        service(for: owner) + ".discovery"
+    }
+
+    public static func storeServerSecret(_ secret: String, for serverID: String,
+                                         owner: uid_t) throws {
+        try check(backend.store(account: serverID,
+                                service: serverService(for: owner),
+                                label: "iSCSI discovery CHAP secret",
+                                secret: Data(secret.utf8)))
+    }
+
+    /// nil when there is none; throws when the keychain refuses, which the
+    /// caller must not mistake for "no secret saved".
+    public static func serverSecret(for serverID: String, owner: uid_t) throws -> String? {
+        let (status, data) = backend.fetch(account: serverID,
+                                           service: serverService(for: owner))
+        if status == errSecItemNotFound { return nil }
+        try check(status)
+        guard let data else { throw StoreFailure.notPersisted }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// An absent item is not an error; a refusal is.
+    public static func deleteServerSecret(for serverID: String, owner: uid_t) throws {
+        let status = backend.remove(account: serverID, service: serverService(for: owner))
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            DaemonLog.auth("keychain delete discovery secret for \(serverID): \(describe(status))")
+            try check(status)
+            return
+        }
+    }
 }
 #else
 public enum KeychainStore {
@@ -285,5 +324,10 @@ public enum KeychainStore {
                                         kind: Kind = .initiator) throws {}
     public static func deleteAllSecrets(for targetID: String, owner: uid_t) throws {}
     static func adoptLegacySecrets(for targetID: String, owner: uid_t) throws {}
+    public static func serverService(for owner: uid_t) -> String { "" }
+    public static func storeServerSecret(_ secret: String, for serverID: String,
+                                         owner: uid_t) throws {}
+    public static func serverSecret(for serverID: String, owner: uid_t) throws -> String? { nil }
+    public static func deleteServerSecret(for serverID: String, owner: uid_t) throws {}
 }
 #endif
