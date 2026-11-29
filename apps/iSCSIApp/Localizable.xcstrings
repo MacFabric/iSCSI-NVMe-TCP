@@ -281,6 +281,12 @@
     },
     "%lld other copies are registered: %@. macOS can run the background service from any of them instead of this one; if one is on a disk image, the image can't be ejected and attaching stops working once it is gone.": {
       "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hay otras %1$lld copias registradas: %2$@. macOS puede ejecutar el servicio en segundo plano desde cualquiera de ellas en lugar de esta; si alguna está en una imagen de disco, la imagen no se podrá expulsar y, cuando ya no esté, conectar destinos dejará de funcionar."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -611,6 +617,12 @@
     },
     "Another copy is registered at %@. macOS can run the background service from it instead of this one; if it is on a disk image, the image can't be ejected and attaching stops working once it is gone.": {
       "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hay otra copia registrada en %1$@. macOS puede ejecutar el servicio en segundo plano desde ella en lugar de esta; si está en una imagen de disco, la imagen no se podrá expulsar y, cuando ya no esté, conectar destinos dejará de funcionar."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -5926,6 +5938,12 @@
     },
     "macOS still has a record of %@, which no longer exists — usually an ejected disk image. Nothing uses it.": {
       "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS todavía tiene un registro de %1$@, que ya no existe; suele ser una imagen de disco expulsada. Nada lo usa."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -5936,6 +5954,12 @@
     },
     "macOS still has records of %lld copies that no longer exist — usually ejected disk images: %@. Nothing uses them.": {
       "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS todavía tiene registros de %1$lld copias que ya no existen, que suelen ser imágenes de disco expulsadas: %2$@. Nada los usa."
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
