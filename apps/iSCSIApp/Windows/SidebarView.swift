@@ -48,7 +48,7 @@ struct SidebarView: View {
                 Section(String(localized: "Other Attached Disks")) {
                     ForEach(tree.orphans, id: \.tag) { orphan in
                         let id = SidebarID.orphan(tag: orphan.tag)
-                        OrphanRow(model: model, orphan: orphan)
+                        OrphanRow(model: model, orphan: orphan, commands: commands)
                             .contextMenu {
                                 if commands.available(for: id).detach {
                                     Button(String(localized: "Detach")) { commands.detach(id) }
@@ -105,7 +105,7 @@ struct SidebarView: View {
         Button(String(localized: "Refresh")) {
             Task { await model.discover(server.record.id) }
         }
-        .disabled(!model.serversAreEditable || server.state == .asking)
+        .disabled(!model.serversAreEditable || server.state.isAsking)
         Button(String(localized: "Edit Server…")) { sheet = .editServer(server.record) }
             .disabled(!model.serversAreEditable)
         Button(String(localized: "Remove Server…"), role: .destructive) {
@@ -119,7 +119,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func targetItem(_ target: SidebarTree.TargetNode, in server: SidebarTree.ServerNode,
                             commands: SidebarCommands) -> some View {
-        let row = TargetRow(model: model, node: target)
+        let row = TargetRow(model: model, node: target, commands: commands)
             .contextMenu { targetMenu(target, in: server, commands: commands) }
         if target.volumes.isEmpty {
             row.tag(target.id)
@@ -285,6 +285,7 @@ private struct ServerRow: View {
 private struct TargetRow: View {
     @ObservedObject var model: AppModel
     let node: SidebarTree.TargetNode
+    let commands: SidebarCommands
 
     private var isBusy: Bool { node.record.map { model.busy.contains($0.id) } ?? false }
 
@@ -315,11 +316,12 @@ private struct TargetRow: View {
                             .joined(separator: "\n\n"))
                         .accessibilityLabel(String(localized: "Could not attach at login — \(failure.message)"))
                 }
-                // Any layer up is something to detach: a half-finished
-                // attach as much as a disk with volumes on it.
-                if node.attachment != nil, let record = node.record {
+                // Offered exactly when the toolbar's Detach is: any layer
+                // up is something to detach, a half-finished attach as much
+                // as a disk with volumes on it, whether setup is ready or not.
+                if commands.available(for: node.id).detach {
                     Button {
-                        Task { await model.detach(record) }
+                        commands.detach(node.id)
                     } label: {
                         Image(systemName: "eject.fill")
                     }
@@ -360,6 +362,7 @@ private struct VolumeRow: View {
 private struct OrphanRow: View {
     @ObservedObject var model: AppModel
     let orphan: AttachmentSummary
+    let commands: SidebarCommands
 
     var body: some View {
         HStack(spacing: 6) {
@@ -371,9 +374,9 @@ private struct OrphanRow: View {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel(String(localized: "Working"))
-            } else if let attachment = model.orphans.first(where: { $0.tag == orphan.tag }) {
+            } else if commands.available(for: .orphan(tag: orphan.tag)).detach {
                 Button {
-                    Task { await model.detachOrphan(attachment) }
+                    commands.detach(.orphan(tag: orphan.tag))
                 } label: {
                     Image(systemName: "eject.fill")
                 }

@@ -151,6 +151,34 @@ struct SidebarTreeTests {
         #expect(rows[0].offered == first)
     }
 
+    // MARK: - Asking again
+
+    @Test func askingAgainKeepsTheLastAnswersRows() {
+        let a = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: [])
+        let answered = Self.build(targets: [Self.record("t1", name: Self.nameB)], state: .offered([a]))
+        let asking = Self.build(targets: [Self.record("t1", name: Self.nameB)],
+                                state: .asking(previous: [a]))
+        #expect(asking.sections[0].servers[0].targets == answered.sections[0].servers[0].targets)
+        // The saved one the last answer did not list stays marked meanwhile.
+        #expect(asking.sections[0].servers[0].targets[0].isNoLongerOffered)
+        #expect(asking.sections[0].servers[0].state.isAsking)
+    }
+
+    @Test func aFirstAskShowsOnlySavedTargetsAndMarksNoneGone() {
+        let tree = Self.build(targets: [Self.record("t1")], state: .asking(previous: nil))
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows.map(\.id) == [.target("t1")])
+        #expect(rows.allSatisfy { !$0.isNoLongerOffered })
+    }
+
+    @Test func anOfferedRowStaysSelectedWhileTheServerIsAskedAgain() {
+        let info = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: [])
+        let offered = SidebarID.offered(serverID: "s1", name: Self.nameA)
+        let before = Self.build(state: .offered([info]))
+        let during = Self.build(state: .asking(previous: [info]))
+        #expect(during.selection(keeping: offered, from: before) == offered)
+    }
+
     // MARK: - What stays selected
 
     @Test func aRowStillThereStaysSelected() {

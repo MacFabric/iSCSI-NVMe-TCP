@@ -2,7 +2,10 @@
 //  ToolbarActions.swift
 //
 //  Which of Attach, Mount, Unmount and Detach apply to the sidebar's
-//  selection. The table is in the window design's Toolbar section.
+//  selection. The table is in the window design's Toolbar section, with one
+//  departure from it: setup not being ready disables Attach alone. Mount,
+//  Unmount and Detach are local, and the way out when setup is broken; the
+//  old window never disabled Detach on it either.
 //
 
 import Foundation
@@ -20,7 +23,7 @@ public struct ToolbarActions: Equatable, Sendable {
 
     public static func available(for selection: SidebarID?, in tree: SidebarTree,
                                  isReady: Bool, busyTargetIDs: Set<String>) -> ToolbarActions {
-        guard isReady, let selection else { return ToolbarActions() }
+        guard let selection else { return ToolbarActions() }
 
         func isBusy(_ node: SidebarTree.TargetNode) -> Bool {
             if case .target(let id) = node.id { return busyTargetIDs.contains(id) }
@@ -31,11 +34,11 @@ public struct ToolbarActions: Equatable, Sendable {
         case .server:
             return ToolbarActions()
         case .offered:
-            return tree.target(selection) == nil ? ToolbarActions() : ToolbarActions(attach: true)
+            return ToolbarActions(attach: isReady && tree.target(selection) != nil)
         case .target:
             guard let node = tree.target(selection), !isBusy(node) else { return ToolbarActions() }
             // Any layer of an attachment can be torn down; with no disk that is all.
-            guard let attachment = node.attachment else { return ToolbarActions(attach: true) }
+            guard let attachment = node.attachment else { return ToolbarActions(attach: isReady) }
             guard node.isAttached, attachment.device != nil else { return ToolbarActions(detach: true) }
             return ToolbarActions(mount: node.volumes.contains { !$0.isMounted },
                                   unmount: node.volumes.contains { $0.isMounted },

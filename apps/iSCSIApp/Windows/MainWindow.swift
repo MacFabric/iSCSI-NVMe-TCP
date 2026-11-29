@@ -191,7 +191,7 @@ struct MainWindow: View {
         case .editTarget(let target):
             TargetEditor(model: model, target: target)
         case .adoptAndEdit(let offered, let server):
-            TargetEditor(model: model, adopting: offered, from: server)
+            AdoptingTargetEditor(model: model, offered: offered, server: server)
         }
     }
 }
@@ -264,6 +264,28 @@ private struct WindowBanner: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.bar)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// The target editor for Edit… on an offered target, around one unsaved
+/// record for the life of the sheet. Made in `content(for:)` instead, the
+/// record — and the new id in it — would be made again on every redraw of
+/// the window, and the editor rebuilt around it.
+private struct AdoptingTargetEditor: View {
+    let model: AppModel
+    let server: ServerRecord
+    @State private var record: TargetRecord
+
+    init(model: AppModel, offered: DiscoveredTargetInfo, server: ServerRecord) {
+        self.model = model
+        self.server = server
+        // Kept from the first of these only, as any @State's first value is.
+        _record = State(initialValue: AppModel.record(adopting: offered, from: server,
+                                                      asRawDevice: false))
+    }
+
+    var body: some View {
+        TargetEditor(model: model, adopting: record, from: server)
     }
 }
 

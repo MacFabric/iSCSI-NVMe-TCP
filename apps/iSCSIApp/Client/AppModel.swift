@@ -120,8 +120,12 @@ final class AppModel: ObservableObject {
     /// The ask whose answer `discovery` is waiting for, per server: of two
     /// asks of one server in flight, only the later one's answer is kept.
     private var discoveryAsks: [String: UUID] = [:]
-    /// False against a daemon older than build 60: servers are grouped here,
-    /// read-only, and nothing is asked of them.
+    /// Whether the daemon is known to answer the server calls
+    /// (`DaemonCapabilities.answersServers` of the `DaemonInfo` it last gave).
+    /// False against a daemon older than build 60, where servers are grouped
+    /// here, read-only, and nothing is asked of them; false too until the
+    /// daemon has said what it is. Not whether the last list succeeded: a
+    /// failed list is reported as itself.
     @Published private(set) var serversAreEditable = false
 
     /// What the window's sidebar draws.
@@ -286,26 +290,31 @@ final class AppModel: ObservableObject {
     /// The servers: the daemon's when it keeps them, otherwise grouped here
     /// from `targets`, read-only. A failure is reported on its own and fails
     /// nothing else: the targets attach without their servers, and the
-    /// login-time run waits on the target read.
+    /// login-time run waits on the target read. A failed list leaves the
+    /// servers last read.
     private func readServers(reportingErrors: Bool) async {
         do {
             // Fetched when Setup has not asked yet: the gate on the server
             // calls reads what this leaves behind.
-            if DaemonCapabilities.answersServers(try await DaemonConnection.currentInfo()) {
+            let answersServers = DaemonCapabilities.answersServers(
+                try await DaemonConnection.currentInfo())
+            serversAreEditable = answersServers
+            if answersServers {
                 let listed = try await DaemonConnection.listServers()
                 servers = listed
-                serversAreEditable = true
                 // An answer is kept only for a server still saved.
                 let saved = Set(listed.map(\.id))
                 discovery = discovery.filter { saved.contains($0.key) }
                 discoveryAsks = discoveryAsks.filter { saved.contains($0.key) }
             } else {
                 servers = ServerMembership.localGrouping(of: targets)
-                serversAreEditable = false
                 discovery = [:]
                 discoveryAsks = [:]
             }
         } catch {
+            // Whatever the daemon last said of itself: unknown, when it has
+            // said nothing, is not known to answer.
+            serversAreEditable = DaemonCapabilities.answersServers(DaemonConnection.knownInfo)
             if reportingErrors { present(error, doing: String(localized: "Reading your servers")) }
         }
     }
@@ -320,7 +329,9 @@ final class AppModel: ObservableObject {
         else { return }
         let ask = UUID()
         discoveryAsks[serverID] = ask
-        discovery[serverID] = .asking
+        // The last answer's rows stay while this one is out, so that asking
+        // again takes away no offered row, or a selection of one.
+        discovery[serverID] = .asking(previous: discovery[serverID]?.offeredList)
         let answer: DiscoveryState
         do {
             answer = .offered(try await DaemonConnection.discoverServer(id: serverID))

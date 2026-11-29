@@ -34,9 +34,29 @@ public struct VolumeInfo: Equatable, Sendable, Identifiable {
 }
 
 public enum DiscoveryState: Equatable, Sendable {
-    case unknown, asking
+    case unknown
+    /// An ask in flight. `previous` is the list the last answer gave, if
+    /// it gave one: the tree keeps drawing it meanwhile, so asking again
+    /// takes away no offered row, or a selection of one, until the new
+    /// answer replaces it.
+    case asking(previous: [DiscoveredTargetInfo]?)
     case offered([DiscoveredTargetInfo])
     case failed(message: String)
+
+    /// What the rows are drawn from: the answer, or while asking again,
+    /// the last one. nil: nothing is known of what the server offers.
+    public var offeredList: [DiscoveredTargetInfo]? {
+        switch self {
+        case .offered(let list): return list
+        case .asking(let previous): return previous
+        case .unknown, .failed: return nil
+        }
+    }
+
+    public var isAsking: Bool {
+        if case .asking = self { return true }
+        return false
+    }
 }
 
 public struct AttachmentSummary: Equatable, Sendable {
@@ -142,8 +162,8 @@ public struct SidebarTree: Equatable, Sendable {
         func node(for server: ServerRecord) -> ServerNode {
             let state = discovery[server.id] ?? .unknown
             let mine = targets.filter { ServerMembership.owns(server, $0) }
-            var offeredList: [DiscoveredTargetInfo] = []
-            if case .offered(let list) = state { offeredList = list }
+            let answer = state.offeredList
+            let offeredList = answer ?? []
 
             var rows: [TargetNode] = mine.map { record in
                 let shared = mine.filter { $0.targetIQN == record.targetIQN }.count > 1
@@ -152,8 +172,9 @@ public struct SidebarTree: Equatable, Sendable {
                     title += server.isNVMe ? " — NSID \(record.lun)" : " — LUN \(record.lun)"
                 }
                 let match = offeredList.first { $0.targetIQN == record.targetIQN }
-                var isGone = false
-                if case .offered = state { isGone = match == nil }
+                // Only from an answer: a server that could not be reached,
+                // or has not been asked, proves nothing.
+                let isGone = answer != nil && match == nil
                 let attachment = attachments.first { $0.targetID == record.id }
                 let attached = attachment?.device != nil
                 return TargetNode(

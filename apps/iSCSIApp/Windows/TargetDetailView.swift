@@ -4,8 +4,8 @@
 //  header in Disk Utility's manner, a grid of its settings, what needs
 //  attention (`TargetWarningsView`), and while there is a session, the
 //  connection facts the Sessions screen used to show
-//  (`TargetConnectionView`). Also the detail of an attached disk no target
-//  accounts for, and Remove…'s confirmation, which the sidebar shares.
+//  (`TargetConnectionView`). Also Remove…'s confirmation, which the
+//  sidebar shares.
 //
 
 import AppKit
@@ -90,9 +90,12 @@ struct TargetDetailView: View {
     /// is, why it did not attach at login, its device if connected, and
     /// otherwise where it lives. The wording the Targets screen's rows had.
     private var stateLine: String {
-        guard let record, let row else {
+        guard let record else {
             return String(localized: "Offered by “\(server.record.title)”, not saved on this Mac")
         }
+        let lives = "\(record.host):\(record.port) · \(record.isNVMe ? "NSID" : "LUN") \(record.lun)"
+        // Saved, and the rows have not caught up with it yet.
+        guard let row else { return lives }
         let failure = row.isAttached ? nil : row.autoAttachFailure
         if let path = row.volumePath { return path }
         if let attachment = row.attachment, attachment.isRawDevice,
@@ -112,7 +115,7 @@ struct TargetDetailView: View {
             return "\(record.host) — "
                  + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
         }
-        return "\(record.host):\(record.port) · \(record.isNVMe ? "NSID" : "LUN") \(record.lun)"
+        return lives
     }
 
     // MARK: - Facts
@@ -136,8 +139,10 @@ struct TargetDetailView: View {
                 DetailGrid.label(String(localized: "At login:"))
                 DetailGrid.value(record.autoAttach ? String(localized: "Attaches") : String(localized: "Doesn't attach"))
                 DetailGrid.label(String(localized: "Local cache:"))
+                // The editor's Size choices, and their key.
                 DetailGrid.value(record.localCacheBytes > 0
-                                 ? "\(record.localCacheGB ?? 0) GB" : String(localized: "Off"))
+                                 ? String(localized: "\(record.localCacheGB ?? 0) GB")
+                                 : String(localized: "Off"))
             }
             GridRow {
                 DetailGrid.label(String(localized: "Sign-in:"))
@@ -253,70 +258,5 @@ private struct TargetRemovalConfirmation: ViewModifier {
         return target.chapUser == nil
             ? String(localized: "Its settings are removed from this Mac. Nothing on the target changes.")
             : String(localized: "Its settings and saved CHAP secret are removed from this Mac. Nothing on the target changes.")
-    }
-}
-
-// MARK: - Other attached disks
-
-/// A disk this app attached that no target accounts for any more: attached
-/// under a target's earlier address, name or LUN, or for a target since
-/// removed. Detach is the one thing to do with it.
-struct OrphanDetailView: View {
-    @ObservedObject var model: AppModel
-    let orphan: AttachmentSummary
-
-    private var attachment: Attachment? { model.orphans.first { $0.tag == orphan.tag } }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                DetailHeader(symbol: "externaldrive.badge.questionmark", title: orphan.title) {
-                    if let attachment { Text(Self.subtitle(attachment)).lineLimit(2) }
-                }
-                Divider()
-                if let attachment {
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                        GridRow {
-                            DetailGrid.label(String(localized: "Device:"))
-                            DetailGrid.value(attachment.device ?? "—", monospaced: attachment.device != nil)
-                        }
-                        if !attachment.volumePaths.isEmpty {
-                            GridRow {
-                                DetailGrid.label(String(localized: "Mounted at:"))
-                                DetailGrid.value(attachment.volumePaths.joined(separator: ", "))
-                            }
-                        }
-                    }
-                }
-                Text(String(localized: "Attached under a target's earlier address, name or LUN, or for a target that has since been removed."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            DetailButtons {
-                if model.busy.contains(orphan.tag) {
-                    ProgressView().controlSize(.small)
-                } else if let attachment {
-                    // Its click is the consent; one still in use is asked
-                    // about on its own.
-                    Button(String(localized: "Detach")) { Task { await model.detachOrphan(attachment) } }
-                }
-            }
-        }
-    }
-
-    /// What it was attached as, from its mount source.
-    private static func subtitle(_ orphan: Attachment) -> String {
-        guard let unit = orphan.mountSource.flatMap(AutoAttachRun.mountedUnit) else {
-            return orphan.hiddenPath
-        }
-        let what = orphan.volumePaths.isEmpty
-            ? "\(unit.name) \(unit.isNVMe ? String(localized: "namespace") : "LUN") \(unit.unit)"
-            : orphan.volumePaths.joined(separator: ", ")
-        return "\(what) — \(unit.portal)"
     }
 }

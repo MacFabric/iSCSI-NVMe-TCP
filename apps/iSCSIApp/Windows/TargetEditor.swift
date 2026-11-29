@@ -98,14 +98,15 @@ struct TargetEditor: View {
     /// `init(model:adopting:from:)`; nil otherwise.
     private var adoptingFrom: ServerRecord?
 
-    /// Edit… on a target a server offers (`MainWindow.Sheet.adoptAndEdit`).
-    /// The fields start as Attach would save it, and as an unsaved record
-    /// it is `existing`, so its protocol stays the server's. Save stores it
-    /// under the server, which gives it the server's CHAP user and secret
-    /// when none is typed here, rather than as a target added by hand.
-    init(model: AppModel, adopting offered: DiscoveredTargetInfo, from server: ServerRecord) {
-        self.init(model: model,
-                  target: AppModel.record(adopting: offered, from: server, asRawDevice: false))
+    /// Edit… on a target a server offers (`MainWindow.Sheet.adoptAndEdit`),
+    /// with `record` the unsaved one Attach would save
+    /// (`AppModel.record(adopting:from:asRawDevice:)`), the same for the
+    /// life of the sheet. As `existing`, its protocol stays the server's.
+    /// Save stores it under the server, which gives it the server's CHAP
+    /// user and secret when none is typed here, rather than as a target
+    /// added by hand.
+    init(model: AppModel, adopting record: TargetRecord, from server: ServerRecord) {
+        self.init(model: model, target: record)
         adoptingFrom = server
     }
 

@@ -84,9 +84,39 @@ struct ToolbarActionsTests {
         #expect(Self.actions(.offered(serverID: "s1", name: info.targetIQN), t) == ToolbarActions(attach: true))
     }
 
-    @Test func nothingAppliesWhileSetupIsNotReady() {
-        let t = Self.tree()
+    @Test func nothingAttachesWhileSetupIsNotReady() {
+        let info = DiscoveredTargetInfo(targetIQN: "iqn.2026-01.me.herko:new", addresses: [])
+        let t = Self.tree(offered: [info])
         #expect(Self.actions(.target("t1"), t, ready: false) == ToolbarActions())
+        #expect(Self.actions(.offered(serverID: "s1", name: info.targetIQN), t, ready: false)
+                == ToolbarActions())
+    }
+
+    /// Mount, Unmount and Detach are local, and the way out when setup is
+    /// broken: only Attach waits on it.
+    @Test func whatIsAttachedCanStillBeTakenDownWhileSetupIsNotReady() {
+        let mixed = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true),
+                                                        Self.vol("disk8s2", mounted: false)]))
+        #expect(Self.actions(.target("t1"), mixed, ready: false)
+                == ToolbarActions(mount: true, unmount: true, detach: true))
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s1"), mixed, ready: false)
+                == ToolbarActions(unmount: true, detach: true))
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s2"), mixed, ready: false)
+                == ToolbarActions(mount: true, detach: true))
+        let half = Self.tree(Self.attachment(device: nil))
+        #expect(Self.actions(.target("t1"), half, ready: false) == ToolbarActions(detach: true))
+        let raw = Self.tree(Self.attachment(raw: true))
+        #expect(Self.actions(.target("t1"), raw, ready: false) == ToolbarActions(detach: true))
+        let orphan = AttachmentSummary(tag: "o", targetID: "", title: "Old", device: "disk9")
+        #expect(Self.actions(.orphan(tag: "o"), Self.tree(orphan: orphan), ready: false)
+                == ToolbarActions(detach: true))
+    }
+
+    @Test func busyStillWinsWhileSetupIsNotReady() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true)]))
+        #expect(Self.actions(.target("t1"), t, ready: false, busy: ["t1"]) == ToolbarActions())
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s1"), t, ready: false, busy: ["t1"])
+                == ToolbarActions())
     }
 
     @Test func nothingAppliesToABusyTarget() {
