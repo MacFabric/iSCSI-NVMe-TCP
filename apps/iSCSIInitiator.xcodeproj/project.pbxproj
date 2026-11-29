@@ -14,6 +14,8 @@
 		0734ACA4057C18E14A6C031B /* NVMeNamespaceSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D2CEEBB60437EB9CD28266F /* NVMeNamespaceSupport.swift */; };
 		0A1E5B3A505EB26A5F1C8F16 /* UpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 506DA6C808D5BBEAD9778417 /* UpdateController.swift */; };
 		0B1A8940EC5EA7FECC16DCD5 /* ArgumentParser in Frameworks */ = {isa = PBXBuildFile; productRef = 12841162CE412E1625742034 /* ArgumentParser */; };
+		0FE46C373D14544862D5C2EA /* TargetEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7265FB255DF009B115DF506 /* TargetEditor.swift */; };
+		109723DDA198440D6CEBBAFA /* TargetDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 475A5482CB1960DD92BDEDCF /* TargetDetailView.swift */; };
 		1444E1C65A4A9776F569DAEF /* DockTilePlugin.bundle in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 5EB27683EAC334E9BFAF5333 /* DockTilePlugin.bundle */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		197D1925D2B3619796CC96B7 /* iSCSIKit in Frameworks */ = {isa = PBXBuildFile; productRef = 06E933808FB15BD15AC1AD5D /* iSCSIKit */; };
 		19AEC47ED3920AE1C239870B /* MenuBarContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B7C2E394D634AD1AF184FFC /* MenuBarContent.swift */; };
@@ -21,11 +23,14 @@
 		1B2C4CD08F6F2D8DFA6CC22D /* NVMeDetach.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26BAD13A2C510F79CA489A4 /* NVMeDetach.swift */; };
 		1ED426491C5207B50045C36D /* SetupStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3585A0A81F56D11FC7F6743D /* SetupStep.swift */; };
 		221281C8E6E78EDFF6534D40 /* DockIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D18A499A34A51D699385735 /* DockIcon.swift */; };
+		254F4C4859951AC1C7C2208F /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14B9D72A97362406E22327D7 /* MainWindow.swift */; };
 		26B9537B549DE90F32FE867E /* iSCSIKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1930AC270A5C69BFDB1258AA /* iSCSIKit */; };
 		2E1FFE246D597C651BD5C482 /* InstallLocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CC1D231F0FFC5DB1C566C42 /* InstallLocation.swift */; };
-		2FCD39A4CA774D55F3735886 /* SessionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5D39B691CCE7444B689581C /* SessionsView.swift */; };
+		2EF91BDC985924D4C3EDA6F9 /* ServerDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40DDB4B1E7E1B76604CC479 /* ServerDetailView.swift */; };
 		2FDA4B324A1FF5E6F7BA4D17 /* TrafficChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2855CD529A88D4C9BF219BD1 /* TrafficChart.swift */; };
+		30B5785DDD8C9C8DCE76D024 /* MainToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6AFCCFFA5FC3DD7B2CFEBC9 /* MainToolbar.swift */; };
 		3584F9ACB911B9790055913F /* TrafficMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D0822FB986C26A0A6E72E88 /* TrafficMonitor.swift */; };
+		38529863F2BEF7DD3671D072 /* TrafficWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6789B1562B6207F3D8E91047 /* TrafficWindow.swift */; };
 		38D2F43CBEABA2674E7A6B35 /* iscsictl in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 61D2387091929A6D361CF0DE /* iscsictl */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3982D9B9A332FCB9061C3BFA /* iSCSIDext.iig in Sources */ = {isa = PBXBuildFile; fileRef = 3DC08C498B489B3118E2CF64 /* iSCSIDext.iig */; };
 		418C66FD8AB5C17288BCD8E0 /* me.herko.iSCSIInitiator.daemon.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = 3D7813599A3D7B14A72BA71F /* me.herko.iSCSIInitiator.daemon.plist */; };
@@ -37,23 +42,27 @@
 		4DBAB79EACD7DB17E21C8F89 /* OtherCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = B808F3CCD9834015B10E1D56 /* OtherCopies.swift */; };
 		4E0D9AEC2C32868C1A6D1BB6 /* iSCSIUserClient.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E988EFDBF4855884F248B81E /* iSCSIUserClient.cpp */; };
 		4E76DC471B499CBCF4548778 /* NVMeCacheBench.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D58E33144157C1F8E0F1B9A /* NVMeCacheBench.swift */; };
-		55788E1D687E363D11E508DE /* TargetsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A78E2D4EB65C66F2C89DCBF1 /* TargetsView.swift */; };
-		56E053A775D10A0F3E3B5BBF /* SidebarRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB7014D643231D7883A0AD4 /* SidebarRow.swift */; };
+		55D1170B5DB85A60FE344B73 /* ServerEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3377F3621B68ABBFDC54A8D /* ServerEditor.swift */; };
 		588CB205B920F72C13648735 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A767737B068A2842AF2F71A8 /* main.swift */; };
+		5C13A8A51F10BA8870DA2295 /* SidebarCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC59B0923E2C6C17F57875E5 /* SidebarCommands.swift */; };
 		5CB70A29D689402F699285A3 /* iSCSIVolume in Frameworks */ = {isa = PBXBuildFile; productRef = E600779795FE67DACAE39AFD /* iSCSIVolume */; };
 		5D2750BDD476A45989A9568C /* MenuBarLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00EC6380114B4831D7E0A785 /* MenuBarLabel.swift */; };
 		639F557EB39F50C31EEB5B6F /* InterfacePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E320392778744E1F0F1ED49 /* InterfacePicker.swift */; };
 		63DF83BB8A3C38F8726719F4 /* DaemonController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D391D2F85F1E895FFA385D9 /* DaemonController.swift */; };
+		6B4DC8ADD912BAA66398E0B1 /* TargetWarningsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6128EB16329685C4FCACC451 /* TargetWarningsView.swift */; };
 		6F063F974119BF682CF7091B /* FSKitRegistrationAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D348D6F794376FF5B84124D /* FSKitRegistrationAudit.swift */; };
 		6F7C99E9771924C6C8601DC8 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD45EF66B5901CBA63524A52 /* AppDelegate.swift */; };
 		70B474C0AD5BCE9F6C94C962 /* CommandLineTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8357529A12CBF7C315FFD02E /* CommandLineTool.swift */; };
 		735DDE5A18DDD0F0C1CA4DD4 /* LocalizedStorageError.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC92CE210A348574D9BEDCE3 /* LocalizedStorageError.swift */; };
+		75F15347279C9268C29357E7 /* OrphanDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0DC684FBBF67750CD67101 /* OrphanDetailView.swift */; };
+		7BC39C0966D03CD76436646C /* DetailParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1BCE7DAB19B941A7DF3F57 /* DetailParts.swift */; };
 		7DF0B704FFA3482AABAFE5F3 /* InitiatorShared in Frameworks */ = {isa = PBXBuildFile; productRef = 732078C339982851EB29B07E /* InitiatorShared */; };
 		806A6B4A377EDE0322099A45 /* Uninstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05248BE0BC00DDCB8993C611 /* Uninstaller.swift */; };
 		834DE1E9C3D343D8B7027A79 /* iSCSIKit in Frameworks */ = {isa = PBXBuildFile; productRef = 472754F976FFDF196B86A23E /* iSCSIKit */; };
 		83E3A3242A55B4C0F8AA573B /* ExtensionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB19582709CC88A804AB9C0C /* ExtensionController.swift */; };
 		8BA66503B292639C7301422A /* iSCSIFSExtension.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = 0DDBDF75A6BD78684978EBD4 /* iSCSIFSExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		933B3ED56B00307F4D48ECDA /* DockTilePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 447034B50BC81EF6CDC2C448 /* DockTilePlugin.swift */; };
+		93E8620E7A11647AFA775ECC /* TargetConnectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09B9F8F1F375D2F204BBA5D9 /* TargetConnectionView.swift */; };
 		9684513AD9AFAB07F9CAEA40 /* NVMeCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90A51F865465CE42BFC0244F /* NVMeCommands.swift */; };
 		988CC4AF96925C551EC2BB01 /* iSCSIDaemonKit in Frameworks */ = {isa = PBXBuildFile; productRef = 9AFF637C894F5EF82FB3FD9E /* iSCSIDaemonKit */; };
 		9FAF8F9B4328CBD250375CA0 /* LastPortal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CFABF815361ED5F578A112C /* LastPortal.swift */; };
@@ -72,8 +81,10 @@
 		BF50F567786DC8AD3B01B8D8 /* initiator.icon in Resources */ = {isa = PBXBuildFile; fileRef = D3CE19CCF76F0D1615284CE8 /* initiator.icon */; };
 		C0CA4A2C5992DEA05AFFA359 /* InitiatorShared in Frameworks */ = {isa = PBXBuildFile; productRef = 70EB8BAF27DA12A7F9A90219 /* InitiatorShared */; };
 		C2FA943143F4A95500BB9317 /* AutoAttacher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DACD1EADC8A79E88E09803 /* AutoAttacher.swift */; };
-		CCCCC5B27408C33929C740B2 /* DiscoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3071CFD21D92FAF593C1D5E5 /* DiscoveryView.swift */; };
+		C60A8ABF581DADB3CE0821FC /* SetupSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2EF6F6268EF339B1D2B1021 /* SetupSettingsView.swift */; };
+		CACE56BE48E297D73DB525FC /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD2B77E7DFBB1480E14D8B2 /* SidebarView.swift */; };
 		D0275F7018B35D408AE1692A /* iSCSIBootstrap.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0C12DB841FAC34082F197B06 /* iSCSIBootstrap.cpp */; };
+		DE6FE2F87A6EB458B3310208 /* VolumeDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D6C7E7D11513192CC13364 /* VolumeDetailView.swift */; };
 		DFEA7DCC0B29AE751ADC8685 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63687E9A8247C4F8AD9C2785 /* AppModel.swift */; };
 		E614E32D2BC3802C587BEB01 /* AttachmentManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D00ADBA0B6BA390CD8BA86F /* AttachmentManager.swift */; };
 		E71D3B1A098B46CBAB3D75F8 /* iSCSIUserClient.iig in Sources */ = {isa = PBXBuildFile; fileRef = E2A9410B4B594B4270735046 /* iSCSIUserClient.iig */; };
@@ -170,27 +181,30 @@
 		0348D3D18C10F6F71117A7EF /* ISCSICtl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISCSICtl.swift; sourceTree = "<group>"; };
 		05248BE0BC00DDCB8993C611 /* Uninstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uninstaller.swift; sourceTree = "<group>"; };
 		0710492659A0FA46BDD2108A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		09B9F8F1F375D2F204BBA5D9 /* TargetConnectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetConnectionView.swift; sourceTree = "<group>"; };
 		0C12DB841FAC34082F197B06 /* iSCSIBootstrap.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = iSCSIBootstrap.cpp; sourceTree = "<group>"; };
 		0CC1D231F0FFC5DB1C566C42 /* InstallLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallLocation.swift; sourceTree = "<group>"; };
 		0D348D6F794376FF5B84124D /* FSKitRegistrationAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FSKitRegistrationAudit.swift; sourceTree = "<group>"; };
 		0DDBDF75A6BD78684978EBD4 /* iSCSIFSExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = iSCSIFSExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		0FC18B26402E15EC48C74856 /* iSCSIApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iSCSIApp.swift; sourceTree = "<group>"; };
+		14B9D72A97362406E22327D7 /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
 		1E7A00F869F8056AEACDFFAA /* iSCSIDext.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = iSCSIDext.cpp; sourceTree = "<group>"; };
 		205C0EEE79FC0ACFEE720391 /* FSKitEnablement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FSKitEnablement.swift; sourceTree = "<group>"; };
 		24DACD1EADC8A79E88E09803 /* AutoAttacher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoAttacher.swift; sourceTree = "<group>"; };
 		2855CD529A88D4C9BF219BD1 /* TrafficChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficChart.swift; sourceTree = "<group>"; };
 		2A51665D23F6697ABEC86D11 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		2D0822FB986C26A0A6E72E88 /* TrafficMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficMonitor.swift; sourceTree = "<group>"; };
-		3071CFD21D92FAF593C1D5E5 /* DiscoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryView.swift; sourceTree = "<group>"; };
 		3079D57585D96DD2ADCA8879 /* iSCSIFSExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iSCSIFSExtension.swift; sourceTree = "<group>"; };
 		3585A0A81F56D11FC7F6743D /* SetupStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupStep.swift; sourceTree = "<group>"; };
 		35C8645A7CB24A5D14623009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		3A1BCE7DAB19B941A7DF3F57 /* DetailParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailParts.swift; sourceTree = "<group>"; };
 		3CFABF815361ED5F578A112C /* LastPortal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LastPortal.swift; sourceTree = "<group>"; };
 		3D2CEEBB60437EB9CD28266F /* NVMeNamespaceSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVMeNamespaceSupport.swift; sourceTree = "<group>"; };
 		3D7813599A3D7B14A72BA71F /* me.herko.iSCSIInitiator.daemon.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = me.herko.iSCSIInitiator.daemon.plist; sourceTree = "<group>"; };
 		3D941D53AD15D41E64CAA3B7 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		3DC08C498B489B3118E2CF64 /* iSCSIDext.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = iSCSIDext.iig; sourceTree = "<group>"; };
 		447034B50BC81EF6CDC2C448 /* DockTilePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockTilePlugin.swift; sourceTree = "<group>"; };
+		475A5482CB1960DD92BDEDCF /* TargetDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetDetailView.swift; sourceTree = "<group>"; };
 		4C16A5233C6A1510F7298B94 /* iscsid */ = {isa = PBXFileReference; includeInIndex = 0; path = iscsid; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D00ADBA0B6BA390CD8BA86F /* AttachmentManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentManager.swift; sourceTree = "<group>"; };
 		4D18A499A34A51D699385735 /* DockIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockIcon.swift; sourceTree = "<group>"; };
@@ -199,11 +213,14 @@
 		5E320392778744E1F0F1ED49 /* InterfacePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InterfacePicker.swift; sourceTree = "<group>"; };
 		5EB27683EAC334E9BFAF5333 /* DockTilePlugin.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DockTilePlugin.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
 		5F8B8631D4F5E81291847966 /* iSCSIApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iSCSIApp.entitlements; sourceTree = "<group>"; };
+		6128EB16329685C4FCACC451 /* TargetWarningsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetWarningsView.swift; sourceTree = "<group>"; };
 		61D2387091929A6D361CF0DE /* iscsictl */ = {isa = PBXFileReference; includeInIndex = 0; path = iscsictl; sourceTree = BUILT_PRODUCTS_DIR; };
 		63687E9A8247C4F8AD9C2785 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		66A066551C98F53B7638A06D /* UninstallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UninstallView.swift; sourceTree = "<group>"; };
+		6789B1562B6207F3D8E91047 /* TrafficWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrafficWindow.swift; sourceTree = "<group>"; };
 		69213C5A862E3B432A489F5D /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		6B913BC483648A1C6DE80191 /* iSCSIFSExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iSCSIFSExtension.entitlements; sourceTree = "<group>"; };
+		6C0DC684FBBF67750CD67101 /* OrphanDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrphanDetailView.swift; sourceTree = "<group>"; };
 		6D391D2F85F1E895FFA385D9 /* DaemonController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonController.swift; sourceTree = "<group>"; };
 		711FBD32F1908DA6254300C0 /* NVMeAdd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVMeAdd.swift; sourceTree = "<group>"; };
 		74EBC031D395B5399FDC5506 /* iSCSIDext.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iSCSIDext.entitlements; sourceTree = "<group>"; };
@@ -215,31 +232,36 @@
 		90A51F865465CE42BFC0244F /* NVMeCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVMeCommands.swift; sourceTree = "<group>"; };
 		90DA087A85B91E84CD0AB5D4 /* iSCSIApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iSCSIApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		979635E6CF9EE6B49425E909 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		97D6C7E7D11513192CC13364 /* VolumeDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeDetailView.swift; sourceTree = "<group>"; };
 		A26BAD13A2C510F79CA489A4 /* NVMeDetach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVMeDetach.swift; sourceTree = "<group>"; };
 		A47B4F8C6EC6DE467EA518BA /* EncryptedVolumePassword.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptedVolumePassword.swift; sourceTree = "<group>"; };
 		A69431A8E793158D26316EAD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A767737B068A2842AF2F71A8 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
-		A78E2D4EB65C66F2C89DCBF1 /* TargetsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetsView.swift; sourceTree = "<group>"; };
 		AB19582709CC88A804AB9C0C /* ExtensionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionController.swift; sourceTree = "<group>"; };
 		AF1BC41F137227EA4CAFCF0D /* FSKitSteps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FSKitSteps.swift; sourceTree = "<group>"; };
 		B108445933BF3FEBDE8266D4 /* iSCSI-NVMe-TCP */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "iSCSI-NVMe-TCP"; path = ..; sourceTree = SOURCE_ROOT; };
 		B808F3CCD9834015B10E1D56 /* OtherCopies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtherCopies.swift; sourceTree = "<group>"; };
 		BD45EF66B5901CBA63524A52 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		C2EF6F6268EF339B1D2B1021 /* SetupSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupSettingsView.swift; sourceTree = "<group>"; };
+		C40DDB4B1E7E1B76604CC479 /* ServerDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerDetailView.swift; sourceTree = "<group>"; };
 		CC3157616295AC33CB39EFB3 /* DiskImages2Attach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImages2Attach.swift; sourceTree = "<group>"; };
 		CC92CE210A348574D9BEDCE3 /* LocalizedStorageError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizedStorageError.swift; sourceTree = "<group>"; };
-		CEB7014D643231D7883A0AD4 /* SidebarRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarRow.swift; sourceTree = "<group>"; };
 		D3CE19CCF76F0D1615284CE8 /* initiator.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = initiator.icon; sourceTree = "<group>"; };
+		DC59B0923E2C6C17F57875E5 /* SidebarCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarCommands.swift; sourceTree = "<group>"; };
 		DD771E80CF6EBE9DCF6AA988 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
 		E2A9410B4B594B4270735046 /* iSCSIUserClient.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = iSCSIUserClient.iig; sourceTree = "<group>"; };
+		E3377F3621B68ABBFDC54A8D /* ServerEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerEditor.swift; sourceTree = "<group>"; };
 		E5B994EEC4E49C9C783699E6 /* FSKitProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FSKitProbe.swift; sourceTree = "<group>"; };
-		E5D39B691CCE7444B689581C /* SessionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionsView.swift; sourceTree = "<group>"; };
+		E6AFCCFFA5FC3DD7B2CFEBC9 /* MainToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainToolbar.swift; sourceTree = "<group>"; };
 		E988EFDBF4855884F248B81E /* iSCSIUserClient.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = iSCSIUserClient.cpp; sourceTree = "<group>"; };
 		EB08832F94FB4DF341938A31 /* iSCSIUserClientShared.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iSCSIUserClientShared.h; sourceTree = "<group>"; };
 		EC6B007DE0F85E36DA01B694 /* iSCSIBootstrap.iig */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.iig; path = iSCSIBootstrap.iig; sourceTree = "<group>"; };
 		ED9A77FA78FACFBDB5AB51F4 /* NetworkInterfaceNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkInterfaceNames.swift; sourceTree = "<group>"; };
 		EE16E15977B192C9F17111AD /* DaemonClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaemonClient.swift; sourceTree = "<group>"; };
 		F2BAFC4F0686DC68FFCFCA7C /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		F7265FB255DF009B115DF506 /* TargetEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetEditor.swift; sourceTree = "<group>"; };
 		F9E5E4079C9AAECB94704229 /* iSCSIDext.dext */ = {isa = PBXFileReference; explicitFileType = "wrapper.driver-extension"; includeInIndex = 0; path = iSCSIDext.dext; sourceTree = BUILT_PRODUCTS_DIR; };
+		FBD2B77E7DFBB1480E14D8B2 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -403,13 +425,23 @@
 		7817656E4B1F1DFFB18236A3 /* Windows */ = {
 			isa = PBXGroup;
 			children = (
-				3071CFD21D92FAF593C1D5E5 /* DiscoveryView.swift */,
+				3A1BCE7DAB19B941A7DF3F57 /* DetailParts.swift */,
 				5E320392778744E1F0F1ED49 /* InterfacePicker.swift */,
-				E5D39B691CCE7444B689581C /* SessionsView.swift */,
-				CEB7014D643231D7883A0AD4 /* SidebarRow.swift */,
-				A78E2D4EB65C66F2C89DCBF1 /* TargetsView.swift */,
+				E6AFCCFFA5FC3DD7B2CFEBC9 /* MainToolbar.swift */,
+				14B9D72A97362406E22327D7 /* MainWindow.swift */,
+				6C0DC684FBBF67750CD67101 /* OrphanDetailView.swift */,
+				C40DDB4B1E7E1B76604CC479 /* ServerDetailView.swift */,
+				E3377F3621B68ABBFDC54A8D /* ServerEditor.swift */,
+				DC59B0923E2C6C17F57875E5 /* SidebarCommands.swift */,
+				FBD2B77E7DFBB1480E14D8B2 /* SidebarView.swift */,
+				09B9F8F1F375D2F204BBA5D9 /* TargetConnectionView.swift */,
+				475A5482CB1960DD92BDEDCF /* TargetDetailView.swift */,
+				F7265FB255DF009B115DF506 /* TargetEditor.swift */,
+				6128EB16329685C4FCACC451 /* TargetWarningsView.swift */,
 				2855CD529A88D4C9BF219BD1 /* TrafficChart.swift */,
+				6789B1562B6207F3D8E91047 /* TrafficWindow.swift */,
 				66A066551C98F53B7638A06D /* UninstallView.swift */,
+				97D6C7E7D11513192CC13364 /* VolumeDetailView.swift */,
 			);
 			path = Windows;
 			sourceTree = "<group>";
@@ -470,6 +502,7 @@
 			children = (
 				4D18A499A34A51D699385735 /* DockIcon.swift */,
 				3D941D53AD15D41E64CAA3B7 /* SettingsView.swift */,
+				C2EF6F6268EF339B1D2B1021 /* SetupSettingsView.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -783,7 +816,7 @@
 				70B474C0AD5BCE9F6C94C962 /* CommandLineTool.swift in Sources */,
 				4B36ECFA1BF51406DD4D11F0 /* DaemonClient.swift in Sources */,
 				63DF83BB8A3C38F8726719F4 /* DaemonController.swift in Sources */,
-				CCCCC5B27408C33929C740B2 /* DiscoveryView.swift in Sources */,
+				7BC39C0966D03CD76436646C /* DetailParts.swift in Sources */,
 				41FB9E5D490B8BBCBE30E03C /* DiskImages2Attach.swift in Sources */,
 				221281C8E6E78EDFF6534D40 /* DockIcon.swift in Sources */,
 				B0869DF917D63CF47DD90CF3 /* EncryptedVolumePassword.swift in Sources */,
@@ -797,22 +830,33 @@
 				9FAF8F9B4328CBD250375CA0 /* LastPortal.swift in Sources */,
 				735DDE5A18DDD0F0C1CA4DD4 /* LocalizedStorageError.swift in Sources */,
 				F2BDB790A0FAAE061BED83E9 /* LoginItem.swift in Sources */,
+				30B5785DDD8C9C8DCE76D024 /* MainToolbar.swift in Sources */,
+				254F4C4859951AC1C7C2208F /* MainWindow.swift in Sources */,
 				19AEC47ED3920AE1C239870B /* MenuBarContent.swift in Sources */,
 				5D2750BDD476A45989A9568C /* MenuBarLabel.swift in Sources */,
 				47569C58A7D54351DA940C94 /* NetworkInterfaceNames.swift in Sources */,
+				75F15347279C9268C29357E7 /* OrphanDetailView.swift in Sources */,
 				4DBAB79EACD7DB17E21C8F89 /* OtherCopies.swift in Sources */,
-				2FCD39A4CA774D55F3735886 /* SessionsView.swift in Sources */,
+				2EF91BDC985924D4C3EDA6F9 /* ServerDetailView.swift in Sources */,
+				55D1170B5DB85A60FE344B73 /* ServerEditor.swift in Sources */,
 				B7ECEF38B2C6A03DCD54F602 /* SettingsView.swift in Sources */,
 				A5942087ABDE23B87B1E18A0 /* SetupCoordinator.swift in Sources */,
+				C60A8ABF581DADB3CE0821FC /* SetupSettingsView.swift in Sources */,
 				1ED426491C5207B50045C36D /* SetupStep.swift in Sources */,
 				F74EF9940358FC4AEA094B4D /* SetupView.swift in Sources */,
-				56E053A775D10A0F3E3B5BBF /* SidebarRow.swift in Sources */,
-				55788E1D687E363D11E508DE /* TargetsView.swift in Sources */,
+				5C13A8A51F10BA8870DA2295 /* SidebarCommands.swift in Sources */,
+				CACE56BE48E297D73DB525FC /* SidebarView.swift in Sources */,
+				93E8620E7A11647AFA775ECC /* TargetConnectionView.swift in Sources */,
+				109723DDA198440D6CEBBAFA /* TargetDetailView.swift in Sources */,
+				0FE46C373D14544862D5C2EA /* TargetEditor.swift in Sources */,
+				6B4DC8ADD912BAA66398E0B1 /* TargetWarningsView.swift in Sources */,
 				2FDA4B324A1FF5E6F7BA4D17 /* TrafficChart.swift in Sources */,
 				3584F9ACB911B9790055913F /* TrafficMonitor.swift in Sources */,
+				38529863F2BEF7DD3671D072 /* TrafficWindow.swift in Sources */,
 				B131D51A4DE8326CD0998844 /* UninstallView.swift in Sources */,
 				806A6B4A377EDE0322099A45 /* Uninstaller.swift in Sources */,
 				0A1E5B3A505EB26A5F1C8F16 /* UpdateController.swift in Sources */,
+				DE6FE2F87A6EB458B3310208 /* VolumeDetailView.swift in Sources */,
 				05C744922CDB7C96CBE2A9E5 /* iSCSIApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1033,7 +1077,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 4A27X5PJP3;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1173,7 +1217,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 4A27X5PJP3;
 				ENABLE_NS_ASSERTIONS = NO;
