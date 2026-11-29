@@ -1,6 +1,6 @@
 //
 //  TrafficMonitor.swift
-//  Samples the daemon's traffic totals for the Sessions screen's chart.
+//  Samples the daemon's traffic totals for the Traffic window's chart.
 //
 //  On a low-priority task, at the interval set in Settings (5 s unless changed),
 //  for as long as the chart is switched on, whether or not the window is open:
@@ -10,7 +10,7 @@
 //  nothing runs and the history is dropped.
 //
 //  Sampling is not drawing. The chart is told of a sample only while it is on
-//  screen: on the Sessions screen, in a window that is not closed, minimized,
+//  screen: in the Traffic window, while it is not closed, minimized,
 //  covered, on another Space or hidden with the app, on a display that is
 //  awake. Anywhere else a sample is only recorded, and the chart catches up
 //  with one redraw when it is next seen.
@@ -23,7 +23,7 @@ import os
 
 private let trafficLog = Logger(subsystem: "me.herko.iSCSIInitiator.app", category: "traffic")
 
-/// The chart's two Settings, shared by Settings, the Sessions screen and the
+/// The chart's two Settings, shared by Settings, the Traffic window and the
 /// sampler.
 enum TrafficChartSettings {
     static let showsKey = "ShowsTrafficChart"

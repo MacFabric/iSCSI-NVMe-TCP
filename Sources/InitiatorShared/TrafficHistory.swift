@@ -1,7 +1,7 @@
 import Foundation
 
-/// Transfer rates from successive `TrafficTotals`, for the Sessions window's
-/// traffic chart. A value type with no clock of its own, so every case below
+/// Transfer rates from successive `TrafficTotals`, for the Traffic window's
+/// chart. A value type with no clock of its own, so every case below
 /// is a unit test rather than a wait.
 ///
 /// A rate is only drawn between two samples that can be compared. Not across a

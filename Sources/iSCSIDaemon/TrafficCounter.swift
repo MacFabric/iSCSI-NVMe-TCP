@@ -27,7 +27,7 @@ public final class TrafficCounter: Sendable {
     /// `transport`, counted. A transport that reports its interface
     /// (`NetworkTransport`) is wrapped in one that still does:
     /// `ConnectedPathBox` finds the interface with `as?`, and a wrapper that
-    /// hid it would blank the Sessions window's Interface row.
+    /// hid it would blank the Interface row of the target's Connection group.
     func counting(_ transport: any ConnectionTransport) -> any ConnectionTransport {
         if let reporting = transport as? any ConnectionTransport & ConnectionPathReporting {
             return CountedPathReportingTransport(inner: reporting, counter: self)
