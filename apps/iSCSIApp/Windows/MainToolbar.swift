@@ -30,7 +30,7 @@ struct MainToolbar: ToolbarContent {
         }
         ToolbarItem(placement: .navigation) {
             button(String(localized: "Mount"), symbol: "externaldrive.badge.checkmark",
-                   help: String(localized: "Mount the selected volume, or every unmounted volume of the selected target"),
+                   help: String(localized: "Mount the selected volume, or every unmounted volume of the selected target. A target that is not attached is attached first."),
                    enabled: actions.mount) { commands.mount($0) }
         }
         ToolbarItem(placement: .navigation) {

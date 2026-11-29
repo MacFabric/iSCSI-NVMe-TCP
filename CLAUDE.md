@@ -338,7 +338,10 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
   rule. **Setup readiness gates Attach alone**: Detach, Unmount and Mount stay
   available while setup is not ready, because they are local and they are the
   way out when setup is broken (the design said otherwise; `ToolbarActions`
-  records why it changed). Setup is a tab in Settings, and it opens by itself
+  records why it changed). **Mount on a saved target with no disk attaches
+  it**, since attaching mounts its volumes: one button does both, so it is
+  offered wherever Attach would mount something (not for a target saved as a
+  raw device, not for an offered row) and there it does wait on setup. Setup is a tab in Settings, and it opens by itself
   when the main window appears with setup not ready. `MainWindow` decides
   that, once per appearance (`SetupAutoOpen.Tracker`), because every way of
   showing the window passes through it appearing — a launch, a Dock reopen,

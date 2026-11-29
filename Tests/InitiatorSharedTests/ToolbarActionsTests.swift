@@ -16,8 +16,11 @@ struct ToolbarActionsTests {
 
     static func tree(_ attachment: AttachmentSummary? = nil,
                      orphan: AttachmentSummary? = nil,
-                     offered: [DiscoveredTargetInfo] = []) -> SidebarTree {
-        .build(servers: [server], targets: [record("t1")],
+                     offered: [DiscoveredTargetInfo] = [],
+                     savedAsRaw: Bool = false) -> SidebarTree {
+        var saved = record("t1")
+        if savedAsRaw { saved.attachAsRawDevice = true }
+        return .build(servers: [server], targets: [saved],
                discovery: ["s1": offered.isEmpty ? .unknown : .offered(offered)],
                attachments: [attachment, orphan].compactMap { $0 })
     }
@@ -37,8 +40,20 @@ struct ToolbarActionsTests {
         #expect(Self.actions(.server("s1"), Self.tree()) == ToolbarActions())
     }
 
-    @Test func aTargetNotAttachedEnablesAttach() {
-        #expect(Self.actions(.target("t1"), Self.tree()) == ToolbarActions(attach: true))
+    /// Attach mounts a saved target's volumes too, so Mount on one that is
+    /// not attached is the same request and does both.
+    @Test func aTargetNotAttachedEnablesAttachAndMount() {
+        #expect(Self.actions(.target("t1"), Self.tree()) == ToolbarActions(attach: true, mount: true))
+    }
+
+    /// Attaching it mounts nothing, on purpose.
+    @Test func aRawTargetNotAttachedEnablesOnlyAttach() {
+        #expect(Self.actions(.target("t1"), Self.tree(savedAsRaw: true)) == ToolbarActions(attach: true))
+    }
+
+    /// Mount on a target with no disk attaches, and attaching needs setup.
+    @Test func mountAttachesNothingWhileSetupIsNotReady() {
+        #expect(Self.actions(.target("t1"), Self.tree(), ready: false) == ToolbarActions())
     }
 
     @Test func anAttachedTargetWithEveryVolumeMountedEnablesUnmountAndDetach() {

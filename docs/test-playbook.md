@@ -570,6 +570,15 @@ The app's mount, unmount, eject and detach lines are category `attach`.
    attached; the update guard still counts it (step 4 of the update-postpone
    rule below, with every volume unmounted). After Mount the row is normal
    and the log says `remounted … with noatime`. *Not yet run.*
+
+4a. **Mount on a target that is not attached** (added after the first VM
+   run, 2026-11-29). Select a saved target with no disk. *Expected:* Attach
+   and Mount are both enabled, and Mount attaches it and mounts its volumes
+   exactly as Attach does. A target saved as a raw device offers Attach
+   alone, and so does an offered (gray, unsaved) row. With setup not ready,
+   neither is enabled. A raw target whose volume was mounted in Disk Utility
+   reads "Raw device, mounted outside this app" above its mount point.
+   *Not yet run.*
 5. **Mount and Unmount on a target.** Attach a target with two volumes (two
    in one APFS container, or two partitions). Select the target. *Expected:*
    Unmount unmounts both and Mount mounts both; with one unmounted, both are

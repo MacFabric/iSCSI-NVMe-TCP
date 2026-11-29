@@ -39,11 +39,16 @@ struct SidebarCommands {
     }
 
     /// On a target, every volume of its disk that is not mounted; on a
-    /// volume, it alone.
+    /// volume, it alone. A target with no disk is attached, which mounts its
+    /// volumes (`ToolbarActions` offers that only where it does).
     func mount(_ id: SidebarID) {
         switch id {
         case .target(let targetID):
-            Task { await model.mountAll(ofTargetID: targetID) }
+            if let node = tree.target(id), node.attachment == nil, let record = node.record {
+                Task { await model.attach(record) }
+            } else {
+                Task { await model.mountAll(ofTargetID: targetID) }
+            }
         case .volume:
             guard let found = volume(id) else { return }
             Task { await model.mount(found.volume, ofTargetID: found.targetID) }

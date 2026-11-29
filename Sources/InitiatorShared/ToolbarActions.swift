@@ -5,7 +5,9 @@
 //  selection. The table is in the window design's Toolbar section, with one
 //  departure from it: setup not being ready disables Attach alone. Mount,
 //  Unmount and Detach are local, and the way out when setup is broken; the
-//  old window never disabled Detach on it either.
+//  old window never disabled Detach on it either. A second, asked for after
+//  the first VM run: Mount on a saved target with no disk attaches it, so it
+//  is enabled wherever Attach would mount something, and needs setup there.
 //
 
 import Foundation
@@ -38,7 +40,15 @@ public struct ToolbarActions: Equatable, Sendable {
         case .target:
             guard let node = tree.target(selection), !isBusy(node) else { return ToolbarActions() }
             // Any layer of an attachment can be torn down; with no disk that is all.
-            guard let attachment = node.attachment else { return ToolbarActions(attach: isReady) }
+            // With no disk, Mount is Attach under the name people look for:
+            // attaching a saved target mounts its volumes, so Mount does both.
+            // Not for one saved as a raw device, which mounts nothing on
+            // purpose, and not for an offered row, which has never been
+            // attached and may hold nothing to mount.
+            guard let attachment = node.attachment else {
+                return ToolbarActions(attach: isReady,
+                                      mount: isReady && node.record?.mountsVolumes == true)
+            }
             guard node.isAttached, attachment.device != nil else { return ToolbarActions(detach: true) }
             return ToolbarActions(mount: node.volumes.contains { !$0.isMounted },
                                   unmount: node.volumes.contains { $0.isMounted },

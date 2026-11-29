@@ -3505,18 +3505,18 @@
         }
       }
     },
-    "Mount the selected volume, or every unmounted volume of the selected target": {
+    "Mount the selected volume, or every unmounted volume of the selected target. A target that is not attached is attached first.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Monta el volumen seleccionado, o todos los volúmenes sin montar del destino seleccionado"
+            "value": "Monta el volumen seleccionado, o todos los volúmenes sin montar del destino seleccionado. Un destino que no está conectado se conecta primero."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "装载所选卷，或所选目标中所有未装载的卷"
+            "value": "装载所选卷，或所选目标中所有未装载的卷。尚未挂载的目标会先挂载。"
           }
         }
       }
@@ -4672,6 +4672,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "速率"
+          }
+        }
+      }
+    },
+    "Raw device, mounted outside this app": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispositivo sin procesar, montado fuera de esta app"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始设备，已在本应用之外装载"
           }
         }
       }

@@ -24,7 +24,13 @@ struct TargetConnectionView: View {
         guard let attachment, attachment.device != nil else {
             return String(localized: "Not attached as a disk")
         }
-        if attachment.isRawDevice { return String(localized: "Raw device, nothing mounted") }
+        // A raw attach mounts nothing, but Disk Utility or `diskutil` still
+        // can, and the row below then names the mount point.
+        if attachment.isRawDevice {
+            return attachment.volumePaths.isEmpty
+                ? String(localized: "Raw device, nothing mounted")
+                : String(localized: "Raw device, mounted outside this app")
+        }
         return attachment.volumePaths.isEmpty
             ? String(localized: "Disk, nothing mounted")
             : String(localized: "Volumes in Finder")
