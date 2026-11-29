@@ -201,4 +201,36 @@ public struct SidebarTree: Equatable, Sendable {
             node.attachment?.tag == tag && node.volumes.contains { $0.device == device }
         }
     }
+
+    /// Whether the tree has a row for `id`.
+    public func contains(_ id: SidebarID) -> Bool {
+        switch id {
+        case .server: return server(id) != nil
+        case .target, .offered: return target(id) != nil
+        case .volume: return owner(ofVolume: id) != nil
+        case .orphan(let tag): return orphans.contains { $0.tag == tag }
+        }
+    }
+
+    /// What stays selected once the tree has changed from `previous` to
+    /// this: the same row while it is here; for an offered target that has
+    /// since been saved (Attach and Edit… on it save it), the saved row with
+    /// its name under the same server; for a volume that has gone (Detach,
+    /// an eject in Finder), the target it was on. Otherwise nothing, rather
+    /// than a selection no row shows.
+    public func selection(keeping selection: SidebarID?, from previous: SidebarTree) -> SidebarID? {
+        guard let selection else { return nil }
+        if contains(selection) { return selection }
+        switch selection {
+        case .offered(let serverID, let name):
+            return server(.server(serverID))?.targets
+                .first { $0.record?.targetIQN == name }?.id
+        case .volume:
+            guard let owner = previous.owner(ofVolume: selection)?.id, contains(owner)
+            else { return nil }
+            return owner
+        case .server, .target, .orphan:
+            return nil
+        }
+    }
 }

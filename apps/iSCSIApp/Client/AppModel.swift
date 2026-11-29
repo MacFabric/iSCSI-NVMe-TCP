@@ -463,18 +463,7 @@ final class AppModel: ObservableObject {
     /// the secret never reaches the app.
     func adopt(_ offered: DiscoveredTargetInfo, from server: ServerRecord,
                asRawDevice: Bool) async -> TargetRecord? {
-        let record = TargetRecord(
-            id: UUID().uuidString,
-            displayName: offered.targetIQN.split(separator: ":").last.map(String.init)
-                ?? offered.targetIQN,
-            host: server.host,
-            port: server.port,
-            targetIQN: offered.targetIQN,
-            lun: server.isNVMe ? 1 : 0,
-            chapUser: nil,
-            networkInterface: server.networkInterface,
-            interfaceFallback: server.networkInterface == nil ? nil : server.interfaceFallback,
-            attachAsRawDevice: asRawDevice ? true : nil)
+        let record = Self.record(adopting: offered, from: server, asRawDevice: asRawDevice)
         do {
             // The id the daemon stored under, as `save` uses: a target saved
             // before keeps its id.
@@ -490,6 +479,24 @@ final class AppModel: ObservableObject {
             present(error, doing: String(localized: "Saving “\(record.displayName)”"))
             return nil
         }
+    }
+
+    /// The record `adopt` saves for a target its server offered, unsaved:
+    /// also what the target editor starts from when Edit… is chosen on one.
+    static func record(adopting offered: DiscoveredTargetInfo, from server: ServerRecord,
+                       asRawDevice: Bool) -> TargetRecord {
+        TargetRecord(
+            id: UUID().uuidString,
+            displayName: offered.targetIQN.split(separator: ":").last.map(String.init)
+                ?? offered.targetIQN,
+            host: server.host,
+            port: server.port,
+            targetIQN: offered.targetIQN,
+            lun: server.isNVMe ? 1 : 0,
+            chapUser: nil,
+            networkInterface: server.networkInterface,
+            interfaceFallback: server.networkInterface == nil ? nil : server.interfaceFallback,
+            attachAsRawDevice: asRawDevice ? true : nil)
     }
 
     /// Attach on a target the server offers: saved with its defaults, then
@@ -514,7 +521,13 @@ final class AppModel: ObservableObject {
 
     // MARK: - Targets
 
-    func save(_ target: TargetRecord, secret: String?, mutualSecret: String? = nil) async {
+    /// `server`: save it as one its server offered, as `adopt` does: a record
+    /// naming no CHAP user takes the server's, and the daemon copies the
+    /// server's secret to it, so the secret never reaches the app. The
+    /// target editor's Save for an offered target, and the detail pane's Use
+    /// These Credentials.
+    func save(_ target: TargetRecord, secret: String?, mutualSecret: String? = nil,
+              fromServer server: ServerRecord? = nil) async {
         // The editor locks these fields while the target is in use; this is
         // the same rule for anything that gets past it (the target attached
         // while the sheet was open). A mounted volume is found by its address,
@@ -538,17 +551,25 @@ final class AppModel: ObservableObject {
         do {
             // Use the id the daemon stored under: re-adding an existing
             // target keeps the old record's id.
-            let stored = try await DaemonConnection.saveTarget(target)
+            let stored: TargetRecord
+            if let server {
+                stored = try await DaemonConnection.saveTarget(target, fromServer: server.id)
+            } else {
+                stored = try await DaemonConnection.saveTarget(target)
+            }
             if !stored.autoAttach {
                 autoAttacher.cancel(targetID: stored.id)
                 clearAutoAttachFailure(for: stored.id)
             }
             // Secrets go in their own calls, never into targets.json; and
             // clearing a user name clears its secret, or re-adding the name
-            // later silently resurrects a removed credential.
+            // later silently resurrects a removed credential. The stored
+            // record's user, not the one sent: saved from a server, a record
+            // sent with none comes back with the server's, and the secret
+            // the daemon copied with it must stay.
             if let secret, !secret.isEmpty {
                 try await DaemonConnection.setCHAPSecret(targetID: stored.id, secret: secret)
-            } else if target.chapUser == nil {
+            } else if stored.chapUser == nil {
                 try? await DaemonConnection.deleteCHAPSecret(targetID: stored.id)
             }
             if let mutualSecret, !mutualSecret.isEmpty {

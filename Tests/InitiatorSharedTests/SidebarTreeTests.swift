@@ -150,4 +150,55 @@ struct SidebarTreeTests {
         #expect(rows.count == 1)
         #expect(rows[0].offered == first)
     }
+
+    // MARK: - What stays selected
+
+    @Test func aRowStillThereStaysSelected() {
+        let orphan = AttachmentSummary(tag: "o", targetID: "", title: "Old", device: "disk9")
+        let tree = Self.build(targets: [Self.record("t1")], attachments: [orphan])
+        for id in [SidebarID.server("s1"), .target("t1"), .orphan(tag: "o")] {
+            #expect(tree.selection(keeping: id, from: tree) == id)
+        }
+        #expect(tree.selection(keeping: nil, from: tree) == nil)
+    }
+
+    @Test func aRowThatWentAwayTakesTheSelectionWithIt() {
+        let orphan = AttachmentSummary(tag: "o", targetID: "", title: "Old", device: "disk9")
+        let before = Self.build(targets: [Self.record("t1")], attachments: [orphan])
+        let after = Self.build(servers: [], targets: [])
+        for id in [SidebarID.server("s1"), .target("t1"), .orphan(tag: "o")] {
+            #expect(after.selection(keeping: id, from: before) == nil)
+        }
+    }
+
+    @Test func anOfferedTargetOnceSavedIsSelectedAsTheSavedOne() {
+        let info = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: [])
+        let offered = SidebarID.offered(serverID: "s1", name: Self.nameA)
+        let before = Self.build(state: .offered([info]))
+        #expect(before.selection(keeping: offered, from: before) == offered)
+        let after = Self.build(targets: [Self.record("t9")], state: .offered([info]))
+        #expect(after.selection(keeping: offered, from: before) == .target("t9"))
+    }
+
+    @Test func anOfferedTargetGoneUnsavedSelectsNothing() {
+        let info = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: [])
+        let offered = SidebarID.offered(serverID: "s1", name: Self.nameA)
+        let before = Self.build(state: .offered([info]))
+        // Saved under another server: not this row's successor.
+        let elsewhere = Self.build(targets: [Self.record("t9", host: "other.local")],
+                                   state: .offered([]))
+        #expect(elsewhere.selection(keeping: offered, from: before) == nil)
+    }
+
+    @Test func aVolumeThatWentAwaySelectsItsTarget() {
+        let mounted = AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: "disk8",
+                                        volumes: [Self.volume("disk8s1")])
+        let volume = SidebarID.volume(tag: "g", device: "disk8s1")
+        let before = Self.build(targets: [Self.record("t1")], attachments: [mounted])
+        #expect(before.selection(keeping: volume, from: before) == volume)
+        let detached = Self.build(targets: [Self.record("t1")])
+        #expect(detached.selection(keeping: volume, from: before) == .target("t1"))
+        let removed = Self.build(targets: [])
+        #expect(removed.selection(keeping: volume, from: before) == nil)
+    }
 }
