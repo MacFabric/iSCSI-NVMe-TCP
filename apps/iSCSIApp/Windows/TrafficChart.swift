@@ -1,6 +1,6 @@
 //
 //  TrafficChart.swift
-//  The Sessions screen's traffic panel, after Activity Monitor's network
+//  The Traffic window's panel, after Activity Monitor's network
 //  graph: what the initiator received above the center line, what it sent
 //  below, on one scale, with the totals and the current rates beside it.
 //
@@ -43,8 +43,7 @@ struct TrafficPanel: View {
 /// Tells the monitor whether the panel can be seen. One AppKit answer covers
 /// every way it can stop being seen: the window's occlusion state has no
 /// `.visible` while it is closed, minimized, wholly covered, on another Space
-/// or hidden with the app, or while the display sleeps. Leaving the Sessions
-/// screen takes the probe out of its window, which reports the same.
+/// or hidden with the app, or while the display sleeps. Closing the window takes the probe out of its window, which reports the same.
 private struct OnScreenProbe: NSViewRepresentable {
     let monitor: TrafficMonitor
 

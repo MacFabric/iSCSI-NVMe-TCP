@@ -61,6 +61,9 @@ struct MenuBarContent: View {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
+            menuButton(String(localized: "Traffic"), systemImage: "chart.xyaxis.line") {
+                TrafficWindow.open(with: openWindow)
+            }
             // Also in the app menu, but with the Dock icon off there is no app
             // menu until a window is open: this is the way in.
             menuButton(String(localized: "Settings…"), systemImage: "gearshape") {

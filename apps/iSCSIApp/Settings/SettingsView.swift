@@ -45,6 +45,17 @@ enum SettingsTab: String {
     }
 }
 
+extension SettingsTab {
+    /// Settings on its General tab, where the traffic chart switch is.
+    @MainActor
+    static func openGeneral(with openSettings: OpenSettingsAction) {
+        UserDefaults.standard.set(SettingsTab.general.rawValue, forKey: storageKey)
+        DockIcon.prepareForWindow()
+        openSettings()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
 struct SettingsView: View {
     let model: AppModel
     @AppStorage(SettingsTab.storageKey) private var tab: SettingsTab = .general
@@ -89,10 +100,10 @@ struct GeneralSettingsView: View {
                     EmptyView()
                 }
             }
-            Section(String(localized: "Sessions")) {
+            Section(String(localized: "Traffic")) {
                 Toggle(isOn: $showsTrafficChart) {
                     Text(String(localized: "Traffic chart"))
-                    Text(String(localized: "Everything the initiator sends and receives over the network, at the bottom of the Sessions screen. While this is on, the app asks for the numbers at the interval below, with the window closed too, so the chart has the last few minutes when you open it."))
+                    Text(String(localized: "Everything the initiator sends and receives over the network, in the Traffic window. While this is on, the app asks for the numbers at the interval below, with the window closed too, so the chart has the last few minutes when you open it."))
                 }
                 Picker(String(localized: "Update every"), selection: $trafficInterval) {
                     ForEach(TrafficChartSettings.intervals, id: \.self) { seconds in

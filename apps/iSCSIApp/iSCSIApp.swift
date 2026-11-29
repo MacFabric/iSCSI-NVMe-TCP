@@ -60,6 +60,22 @@ struct ISCSIInitiatorApp: App {
             }
         }
 
+        Window(String(localized: "Traffic"), id: TrafficWindow.id) {
+            TrafficWindowContent(monitor: model.traffic)
+        }
+        // Above other apps' windows, beside whatever is being copied. Not at
+        // launch and not restored, like the main window.
+        .windowLevel(.floating)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .windowResizability(.contentSize)
+        .defaultSize(width: 420, height: 260)
+        .commands {
+            CommandGroup(after: .windowArrangement) {
+                TrafficWindowCommand()
+            }
+        }
+
         MenuBarExtra {
             MenuBarContent(model: model)
         } label: {

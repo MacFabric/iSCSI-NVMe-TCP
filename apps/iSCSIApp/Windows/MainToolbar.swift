@@ -68,10 +68,7 @@ private struct TrafficButton: View {
 
     var body: some View {
         Button {
-            // Task 11 adds the scene, `Window(id: "traffic")`, and calls
-            // `DockIcon.prepareForWindow()` first, as the main window's
-            // openers do. Until then this opens nothing.
-            openWindow(id: "traffic")
+            TrafficWindow.open(with: openWindow)
         } label: {
             Label(String(localized: "Traffic"), systemImage: "chart.xyaxis.line")
                 .labelStyle(.titleAndIcon)
