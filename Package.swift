@@ -106,6 +106,9 @@ let package = Package(
         .testTarget(
             name: "InitiatorSharedTests",
             dependencies: ["InitiatorShared"],
+            // `diskutil`'s own answers for scratch disk images
+            // (Fixtures/diskutil/README says how each was made).
+            resources: [.copy("Fixtures")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // The daemon, the volume data path and the XPC service against mock

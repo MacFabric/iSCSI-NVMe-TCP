@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AllDisks</key>
+	<array>
+		<string>disk20</string>
+		<string>disk20s1</string>
+	</array>
+	<key>AllDisksAndPartitions</key>
+	<array>
+		<dict>
+			<key>Content</key>
+			<string>GUID_partition_scheme</string>
+			<key>DeviceIdentifier</key>
+			<string>disk20</string>
+			<key>OSInternal</key>
+			<false/>
+			<key>Partitions</key>
+			<array>
+				<dict>
+					<key>Content</key>
+					<string>Microsoft Basic Data</string>
+					<key>DeviceIdentifier</key>
+					<string>disk20s1</string>
+					<key>DiskUUID</key>
+					<string>645D37E0-9017-4475-A94A-8B6E3A4207E5</string>
+					<key>MountPoint</key>
+					<string>/Volumes/Plain</string>
+					<key>Size</key>
+					<integer>312475648</integer>
+					<key>VolumeName</key>
+					<string>Plain</string>
+					<key>VolumeUUID</key>
+					<string>D984232C-0D99-3887-838D-ABB7A70D67A2</string>
+				</dict>
+			</array>
+			<key>Size</key>
+			<integer>314572800</integer>
+		</dict>
+	</array>
+	<key>VolumesFromDisks</key>
+	<array>
+		<string>Plain</string>
+	</array>
+	<key>WholeDisks</key>
+	<array>
+		<string>disk20</string>
+	</array>
+</dict>
+</plist>
