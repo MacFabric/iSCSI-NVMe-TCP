@@ -53,33 +53,12 @@ public enum RegisteredCopies {
         return found.sorted()
     }
 
-    /// What the step says about copies that still exist — the orange state.
-    /// Measured on the SIP-on VM (2026-10-05): launching the app from its disk
-    /// image was enough for launchd to run the daemon from there, which kept
-    /// the image from ejecting and broke every attach once it was forced off.
-    public static func summary(_ copies: [RegisteredCopy], home: String) -> String {
-        let listed = copies.map { shown($0.path, home: home) }.joined(separator: "; ")
-        if copies.count == 1 {
-            return "Another copy is registered at \(listed). macOS can run the background "
-                + "service from it instead of this one; if it is on a disk image, the image "
-                + "can't be ejected and attaching stops working once it is gone."
-        }
-        return "\(copies.count) other copies are registered: \(listed). macOS can run the "
-            + "background service from any of them instead of this one; if one is on a disk "
-            + "image, the image can't be ejected and attaching stops working once it is gone."
-    }
-
-    /// What the step says about records of copies that no longer exist — a
-    /// note on a row that stays green. With the copy gone, the daemon came back
-    /// from this one and FSKit listed only this one (SIP-on VM, 2026-10-05).
-    public static func goneNote(_ copies: [RegisteredCopy], home: String) -> String {
-        let listed = copies.map { shown($0.path, home: home) }.joined(separator: "; ")
-        if copies.count == 1 {
-            return "macOS still has a record of \(listed), which no longer exists — usually "
-                + "an ejected disk image. Nothing uses it."
-        }
-        return "macOS still has records of \(copies.count) copies that no longer exist — "
-            + "usually ejected disk images: \(listed). Nothing uses them."
+    /// The copies' paths as the step lists them: home directory as `~`, `; `
+    /// between them. The sentences around the list are the app's
+    /// (`LocalizedRegisteredCopies`), because they are translated and this
+    /// package has no string catalog.
+    public static func listed(_ copies: [RegisteredCopy], home: String) -> String {
+        copies.map { shown($0.path, home: home) }.joined(separator: "; ")
     }
 
     /// A path for display: the home directory as `~`.
