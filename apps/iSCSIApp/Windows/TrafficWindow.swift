@@ -47,7 +47,10 @@ struct TrafficWindowContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(width: 420, height: 260)
+        // No smaller than the figures beside a chart still worth reading;
+        // any larger, and the chart has the rest.
+        .frame(minWidth: 520, idealWidth: 620, maxWidth: .infinity,
+               minHeight: 150, idealHeight: 190, maxHeight: .infinity)
     }
 }
 

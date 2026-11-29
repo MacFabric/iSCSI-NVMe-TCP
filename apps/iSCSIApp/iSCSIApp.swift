@@ -68,8 +68,9 @@ struct ISCSIInitiatorApp: App {
         .windowLevel(.floating)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
-        .windowResizability(.contentSize)
-        .defaultSize(width: 420, height: 260)
+        // Resizable down to the content's minimum, with the chart scaling.
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 620, height: 190)
         .commands {
             CommandGroup(after: .windowArrangement) {
                 TrafficWindowCommand()

@@ -34,7 +34,9 @@ struct TrafficPanel: View {
                 .padding(.horizontal, 14)
                 .frame(width: 250)
         }
-        .frame(height: 124)
+        // The chart takes whatever the window gives; the figures keep their
+        // width and stay centered beside it.
+        .frame(maxWidth: .infinity, minHeight: 124, maxHeight: .infinity)
         // `drawn` moves only while this says the panel can be seen.
         .background(OnScreenProbe(monitor: monitor))
     }
