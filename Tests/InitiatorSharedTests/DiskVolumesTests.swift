@@ -240,17 +240,27 @@ struct DiskVolumesTests {
         ]])
         #expect(UnmountOutcome.imageListed("/cache/a/lun0.img", hdiutilInfo: info) == true)
         #expect(UnmountOutcome.imageListed("/cache/b/lun0.img", hdiutilInfo: info) == false)
-        // Nothing attached at all is an answer too: gone.
-        #expect(UnmountOutcome.imageListed("/cache/a/lun0.img",
-                                           hdiutilInfo: try hdiutilInfo(["images": []])) == false)
+    }
+
+    /// Nothing attached at all is an answer too, however `hdiutil` words it:
+    /// an empty list, or — not confirmed either way — no `images` key. Were
+    /// that "no answer", a Finder eject of the only attached image would
+    /// never be noticed.
+    @Test("a readable answer with no image listed means the image is not attached")
+    func imageListedWithNothingAttached() throws {
+        for root: [String: Any] in [["images": []], [:], ["framework": "x"],
+                                    ["images": "not a list"]] {
+            #expect(UnmountOutcome.imageListed("/cache/a/lun0.img",
+                                               hdiutilInfo: try hdiutilInfo(root)) == false)
+        }
     }
 
     /// No answer says nothing either way, so it must not read as "gone".
     @Test("an unreadable hdiutil answer is no answer")
     func imageListedWithoutAnAnswer() throws {
-        for info in [Data(), Data("not a plist".utf8),
-                     try hdiutilInfo(["framework": "x"]),
-                     try hdiutilInfo(["images": "not a list"])] {
+        let array = try PropertyListSerialization.data(
+            fromPropertyList: [["image-path": "/cache/a/lun0.img"]], format: .xml, options: 0)
+        for info in [Data(), Data("not a plist".utf8), array] {
             #expect(UnmountOutcome.imageListed("/cache/a/lun0.img", hdiutilInfo: info) == nil)
         }
     }

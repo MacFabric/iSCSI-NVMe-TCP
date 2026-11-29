@@ -412,9 +412,10 @@ final class AttachmentManager: ObservableObject {
     /// underneath it.
     private func detachTheRest(of orphan: Attachment, after path: String) async {
         // detach() tolerates layers already gone, so one path handles both
-        // Finder ejects and the Detach button.
+        // Finder ejects and the Detach button. `performDetach`, not `detach`:
+        // this runs inside a second look too, and must not cancel it.
         do {
-            try await detach(tag: orphan.tag)
+            try await performDetach(tag: orphan.tag)
         } catch DetachError.inUse {
             // Forced only once Finder has taken every filesystem on the
             // device down: what refused is the image or the FSKit volume
@@ -425,7 +426,7 @@ final class AttachmentManager: ObservableObject {
             guard let left = attachments.first(where: { $0.tag == orphan.tag }),
                   left.volumePaths.isEmpty else { return }
             attachLog.notice("after a Finder eject of \(path, privacy: .public): forcing the layers beneath it")
-            do { try await detach(tag: orphan.tag, force: true) } catch {
+            do { try await performDetach(tag: orphan.tag, force: true) } catch {
                 attachLog.error("after a Finder eject of \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         } catch {
@@ -744,7 +745,21 @@ final class AttachmentManager: ObservableObject {
     ///   it. Forcing takes the volume from whatever has files open on it, so
     ///   only a second, explicit "Force Eject" passes true (`AppModel.detach`);
     ///   everything else stops at `DetachError.inUse`.
+    ///
+    /// For every caller outside this class — Detach, Remove, Uninstall,
+    /// Detach All — so it first cancels the attachment's pending second look,
+    /// whatever its outcome: a look that woke after this detach was refused
+    /// would find the image gone and force what the user was about to be
+    /// asked about. The detach a look or `settle` starts itself goes through
+    /// `performDetach` instead, which cancels nothing.
     func detach(tag: String, force: Bool = false) async throws {
+        ejectChecks.removeValue(forKey: tag)?.cancel()
+        try await performDetach(tag: tag, force: force)
+    }
+
+    /// `detach`'s body, without the cancel: `detachTheRest`'s two calls,
+    /// so the look running them is not cancelled before its forced retry.
+    private func performDetach(tag: String, force: Bool = false) async throws {
         detachesInFlight[tag, default: 0] += 1
         defer {
             let left = (detachesInFlight[tag] ?? 1) - 1
@@ -1176,8 +1191,10 @@ final class AttachmentManager: ObservableObject {
     }
 
     /// `volumes(ofDevice:in:)`, or when `diskutil` cannot be read, what
-    /// `hdiutil` reports mounted (`mountedVolumes`): a mounted volume must
-    /// not look like none, least of all to the check before a forced detach.
+    /// `hdiutil` reports mounted (`mountedVolumes`), so that one failed read
+    /// does not make a mounted volume look like none — to the check before a
+    /// forced detach above all. When `hdiutil` cannot be read either, this
+    /// is empty, and does say "nothing mounted".
     nonisolated private static func volumesOrMounted(
         ofDevice device: String, in listings: (list: Data, apfs: Data)?
     ) -> [VolumeInfo] {

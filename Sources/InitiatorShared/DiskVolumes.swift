@@ -125,12 +125,13 @@ public enum UnmountOutcome: Equatable, Sendable {
     }
 
     /// Whether `hdiutil info -plist`'s answer lists the image at `path`.
-    /// nil when it is no readable answer — not a property list, or without
-    /// an `images` list — which says nothing either way.
+    /// Any property-list dictionary is an answer: one without an `images`
+    /// list lists no image, so not this one. nil only for data that is no
+    /// property list, or not a dictionary, which says nothing either way.
     public static func imageListed(_ path: String, hdiutilInfo: Data) -> Bool? {
         guard let root = try? PropertyListSerialization.propertyList(from: hdiutilInfo, format: nil)
-                as? [String: Any],
-              let images = root["images"] as? [[String: Any]] else { return nil }
+                as? [String: Any] else { return nil }
+        let images = root["images"] as? [[String: Any]] ?? []
         return images.contains { $0["image-path"] as? String == path }
     }
 
