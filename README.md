@@ -38,9 +38,6 @@ case, I can't be held responsible for data loss. Test it before trusting it.
 
 ![Setup screen](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/setup.jpg "The setup screen")
 
-The screenshots in `docs/screenshots/` predate the Disk Utility-style window of build 60. They will be
-retaken on the test VM; until then, the window looks different from what they show.
-
 ## AI warning
 
 This README is 100% pure human-generated text. The code and documentation are almost completely written by
@@ -51,9 +48,8 @@ If vibe-coded projects scare you, please move on.
 
 #### Setup
 
-Drag the application to /Applications like any other Mac app. On first launch Setup will open, as a tab in
-Settings, showing any steps that need to be completed. It opens by itself whenever the main window shows up
-and something still needs doing. You will likely have to enable the FSKit extension, shown below
+Drag the application to /Applications like any other Mac app. On first launch the setup screen will open,
+showing any steps that need to be completed. You will likely have to enable the FSKit extension, shown below
 ![FS Kit Extension pane in System Settings](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/fskit.jpg)
 
 Certain versions of macOS, especially 26.x, have a bug that doesn't let you enable FSKit extensions through
@@ -69,19 +65,14 @@ The app detects this on launch and will clean it up for you if you let it. It's 
 
 #### Mounting a target
 
-The main window works like Disk Utility: your servers, their targets and the targets' volumes in a sidebar on
-the left, details of whatever is selected on the right, and Attach, Mount, Unmount and Detach in the toolbar.
-
-Click + at the bottom of the sidebar (or use the File menu) and add an iSCSI or NVMe/TCP server: the address
-of your NAS, plus options like a discovery username/password, or forcing the connection to a specific network
-interface. What the server offers appears under it in the sidebar. Targets you had saved before updating
-show up under a server made from their address.
+Head to the "Discover" page and enter the address of the target you wish to connect to. Scroll down for options
+like username/password, or forcing the connection to a specific network interface. Click Search. Once discovery
+finishes, you'll be able to Add targets to the target list.
 ![The list of targets](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/attach.jpg)
 
-Select a target and click "Attach". It is saved with the server's settings and should be mounted in a few
-seconds. Right-click it and select "Edit…" for security and caching options. Mount and Unmount act on the
-selected volume, or on all of a target's volumes, and leave the disk attached. Eject it normally, or click
-Detach (or the eject button in the sidebar) to disconnect from the target.
+Once your target appears on the target list, right-click it and select "Edit" for security and caching options.
+Otherwise, click "Attach". Your target should be mounted in a few seconds. Eject it normally. Detach from the
+target in the Targets screen.
 
 ## Repo/development
 
