@@ -23,6 +23,14 @@ public struct ToolbarActions: Equatable, Sendable {
         self.detach = detach
     }
 
+    /// The toolbar has one button for Mount and Unmount, as Disk Utility
+    /// does: this says which it is. Unmount while anything of the selection
+    /// is mounted, so a target with some volumes mounted and some not offers
+    /// Unmount, as a disk does there; the rest are mounted from their own
+    /// rows or the context menu, which still has both. Mount otherwise,
+    /// dimmed when it does not apply either.
+    public var showsUnmount: Bool { unmount }
+
     public static func available(for selection: SidebarID?, in tree: SidebarTree,
                                  isReady: Bool, busyTargetIDs: Set<String>) -> ToolbarActions {
         guard let selection else { return ToolbarActions() }

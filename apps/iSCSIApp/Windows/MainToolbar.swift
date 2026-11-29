@@ -18,23 +18,23 @@ struct MainToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        // What pushes the five to the trailing edge. With the window's title
+        // What pushes the items to the trailing edge. With the window's title
         // removed nothing else fills the leading side, and on the test VM
         // (build 60.5) they sat against the sidebar.
         ToolbarSpacer(.flexible, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .attach)
         }
+        // One button for both, as in Disk Utility: Unmount while anything
+        // of the selection is mounted, Mount otherwise
+        // (`ToolbarActions.showsUnmount`).
         ToolbarItem(placement: .primaryAction) {
-            ActionButton(model: model, selection: selection, kind: .mount)
-        }
-        ToolbarItem(placement: .primaryAction) {
-            ActionButton(model: model, selection: selection, kind: .unmount)
+            ActionButton(model: model, selection: selection, kind: .mountOrUnmount)
         }
         ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .detach)
         }
-        // All five at the trailing end, as Disk Utility has its own, with
+        // All four at the trailing end, as Disk Utility has its own, with
         // each title under its glyph: that is the window's toolbar label
         // style (iSCSIApp.swift), so the labels here choose nothing.
         ToolbarItem(placement: .primaryAction) {
@@ -48,36 +48,34 @@ struct MainToolbar: ToolbarContent {
 /// body kept the answer it was built with. On the test VM (build 60.2) Detach
 /// stayed lit after a detach until something else redrew the toolbar.
 private struct ActionButton: View {
-    enum Kind { case attach, mount, unmount, detach }
+    enum Kind { case attach, mountOrUnmount, mount, unmount, detach }
 
     @ObservedObject var model: AppModel
     let selection: SidebarID?
     let kind: Kind
 
-    private var title: String {
+    private func title(_ kind: Kind) -> String {
         switch kind {
         case .attach: String(localized: "Attach")
-        case .mount: String(localized: "Mount")
+        case .mount, .mountOrUnmount: String(localized: "Mount")
         case .unmount: String(localized: "Unmount")
         case .detach: String(localized: "Detach")
         }
     }
 
-    private var symbol: String {
+    private func symbol(_ kind: Kind) -> String {
         switch kind {
         case .attach: "externaldrive.badge.plus"
-        // Disk Utility's glyph. It has one button that changes its title;
-        // here both are on show, so Unmount takes the filled one.
-        case .mount: "mount"
-        case .unmount: "mount.fill"
+        // Disk Utility's glyph, the same for both titles as it is there.
+        case .mount, .unmount, .mountOrUnmount: "mount"
         case .detach: "eject"
         }
     }
 
-    private var help: String {
+    private func help(_ kind: Kind) -> String {
         switch kind {
         case .attach: String(localized: "Connect to the selected target and mount its volumes")
-        case .mount: String(localized: "Mount the selected volume, or every unmounted volume of the selected target. A target that is not attached is attached first.")
+        case .mount, .mountOrUnmount: String(localized: "Mount the selected volume, or every unmounted volume of the selected target. A target that is not attached is attached first.")
         case .unmount: String(localized: "Unmount the selected volume, or every volume of the selected target. The disk stays attached.")
         case .detach: String(localized: "Eject the selected target's volumes and disconnect from it")
         }
@@ -86,9 +84,11 @@ private struct ActionButton: View {
     var body: some View {
         let commands = SidebarCommands(model: model, tree: model.tree)
         let actions = commands.available(for: selection)
+        let kind: Kind = self.kind == .mountOrUnmount
+            ? (actions.showsUnmount ? .unmount : .mount) : self.kind
         let enabled = switch kind {
         case .attach: actions.attach
-        case .mount: actions.mount
+        case .mount, .mountOrUnmount: actions.mount
         case .unmount: actions.unmount
         case .detach: actions.detach
         }
@@ -96,15 +96,15 @@ private struct ActionButton: View {
             guard let selection else { return }
             switch kind {
             case .attach: commands.attach(selection)
-            case .mount: commands.mount(selection)
+            case .mount, .mountOrUnmount: commands.mount(selection)
             case .unmount: commands.unmount(selection)
             case .detach: commands.detach(selection)
             }
         } label: {
-            Label(title, systemImage: symbol)
+            Label(title(kind), systemImage: symbol(kind))
         }
         .disabled(!enabled)
-        .help(help)
+        .help(help(kind))
     }
 }
 

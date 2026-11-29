@@ -72,6 +72,16 @@ struct ToolbarActionsTests {
         #expect(Self.actions(.target("t1"), t) == ToolbarActions(mount: true, unmount: true, detach: true))
     }
 
+    @Test func theOneMountButtonIsUnmountWhileAnythingIsMounted() {
+        let mixed = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true),
+                                                        Self.vol("disk8s2", mounted: false)]))
+        #expect(Self.actions(.target("t1"), mixed).showsUnmount)
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s1"), mixed).showsUnmount)
+        #expect(!Self.actions(.volume(tag: "g", device: "disk8s2"), mixed).showsUnmount)
+        #expect(!Self.actions(.target("t1"), Self.tree()).showsUnmount)
+        #expect(!Self.actions(nil, Self.tree()).showsUnmount)
+    }
+
     @Test func anAttachedRawTargetEnablesOnlyDetach() {
         let t = Self.tree(Self.attachment(raw: true, volumes: [Self.vol("disk8s1", mounted: true)]))
         #expect(Self.actions(.target("t1"), t) == ToolbarActions(detach: true))
