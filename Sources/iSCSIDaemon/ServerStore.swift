@@ -43,7 +43,12 @@ public actor ServerStore {
         }) {
             incoming.id = records[index].id
             records[index] = incoming
-            records.removeAll { $0.id != incoming.id && ServerMembership.isSameServer($0, incoming) }
+            // The edited record's own old entry goes too: it has become that
+            // server, and keeping it would leave a server nothing can reach.
+            records.removeAll {
+                $0.id != incoming.id
+                    && ($0.id == record.id || ServerMembership.isSameServer($0, incoming))
+            }
         } else if let index = records.firstIndex(where: { $0.id == record.id }) {
             records[index] = incoming
         } else {

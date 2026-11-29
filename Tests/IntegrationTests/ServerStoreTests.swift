@@ -62,6 +62,20 @@ struct ServerStoreTests {
         #expect(stored.id == "a")
     }
 
+    @Test("an edit that makes one server the same as another keeps the other's id")
+    func editedServerCollapsesOntoExistingID() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+        let store = ServerStore(url: url)
+        try await store.save(server("b", host: "b.local"))
+        try await store.save(server("a", host: "a.local"))
+        let stored = try await store.save(server("a", host: "B.local"))
+
+        #expect(stored.id == "b")
+        #expect(await store.all().map(\.id) == ["b"])
+    }
+
     @Test("ensureServers adds a server only for targets nothing owns, and writes only then")
     func ensureServersAddsOnlyMissing() async throws {
         let url = temporaryURL()

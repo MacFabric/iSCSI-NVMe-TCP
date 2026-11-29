@@ -264,6 +264,7 @@ struct TargetStoreTests {
         #expect(all[0].host == "c" && all[0].port == 3261)
         #expect(all[1].host == "c" && all[1].port == 3261)
         #expect(all[2].host == "b" && all[2].port == 3260)
+    }
 }
 
 /// Wire compatibility. The app and the daemon are separate binaries and can be
@@ -371,6 +372,5 @@ struct XPCModelWireTests {
                     "DataDigest", "ErrorRecoveryLevel"] {
             #expect(pairs[key] != nil, "\(key) is missing from the diagnostics pane")
         }
-    }
     }
 }
