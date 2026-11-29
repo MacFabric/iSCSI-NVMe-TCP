@@ -57,8 +57,10 @@ protocol SetupStep: AnyObject {
     var state: StepState { get }
 
     /// The product works without this. It never holds up `isReady`, raises the
-    /// "!", or stops a later step, so leaving it undone needs no record: there
-    /// is nothing to dismiss. Its button comes once every required step holds.
+    /// window's Setup banner or the menu bar icon's warning, opens Setup by
+    /// itself, or stops a later step, so leaving it undone needs no record:
+    /// there is nothing to dismiss. Its button comes once every required step
+    /// holds.
     var isOptional: Bool { get }
 
     /// Ask the system. Must be cheap enough to run on every launch and on every

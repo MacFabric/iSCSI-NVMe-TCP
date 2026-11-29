@@ -216,7 +216,7 @@ enum AttachmentError: LocalizedError {
             return String(localized: "Edit the target: enter a host name, an IPv4 address or an IPv6 address, without brackets, and put the port in the Port field.")
         case .fskitMountFailed(_, let duplicates):
             if duplicates.isEmpty {
-                return String(localized: "Check that the background service is running and the filesystem extension is enabled, on the Setup screen.")
+                return String(localized: "Open Setup in Settings and check that the background service is running and the filesystem extension is enabled.")
             }
             // The extra copies are already gone; a relaunch settles whatever
             // still holds the old registration.

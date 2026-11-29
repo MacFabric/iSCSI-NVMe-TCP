@@ -8,7 +8,7 @@
 //      mount: File system named iSCSI not found
 //      (com.apple.extensionKit.errorDomain error 2)
 //
-//  which reads as "not installed" and sends the user to a Setup screen that
+//  which reads as "not installed" and sends the user to Setup, which
 //  correctly reports everything green — because every check it runs is about
 //  presence, and presence is not the problem. Being registered twice is.
 //

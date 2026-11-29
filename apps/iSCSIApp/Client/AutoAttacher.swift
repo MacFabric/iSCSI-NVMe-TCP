@@ -31,7 +31,7 @@ final class AutoAttacher: AutoAttachHost {
     static let stillAttachingMessage = String(localized: "Still trying to attach after 5 minutes.")
     static let stillAttachingSuggestion = String(localized: "It will appear by itself if the target answers. Otherwise check the target and press Attach.")
     static let setupMessage = String(localized: "Setup is not finished.")
-    static let setupSuggestion = String(localized: "Open the Setup screen to see what is missing.")
+    static let setupSuggestion = String(localized: "Open Setup in Settings to see what is missing.")
 
     static func failureTitle(_ name: String) -> String {
         String(localized: "Could not attach “\(name)” at login")

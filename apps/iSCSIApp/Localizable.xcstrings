@@ -1329,22 +1329,6 @@
         }
       }
     },
-    "Check that the background service is running and the filesystem extension is enabled, on the Setup screen.": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En la pantalla Configuración inicial, verifica que el servicio en segundo plano esté en ejecución y que la extensión del sistema de archivos esté activada."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请前往“初始设置”，确认后台服务正在运行，文件系统扩展已启用。"
-          }
-        }
-      }
-    },
     "Check the CHAP username and secret, the initiator IQN or host NQN, and the target's access rules. The original response below identifies the specific refusal.": {
       "localizations": {
         "es": {
@@ -4420,6 +4404,38 @@
         }
       }
     },
+    "Open Setup in Settings and check that the background service is running and the filesystem extension is enabled.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En Configuración, abre Configuración inicial y verifica que el servicio en segundo plano esté en ejecución y que la extensión del sistema de archivos esté activada."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在“设置”中打开“初始设置”，确认后台服务正在运行，文件系统扩展已启用。"
+          }
+        }
+      }
+    },
+    "Open Setup in Settings to see what is missing.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En Configuración, abre Configuración inicial para ver qué falta."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在“设置”中打开“初始设置”，查看尚未完成的项目。"
+          }
+        }
+      }
+    },
     "Open System Settings": {
       "localizations": {
         "es": {
@@ -4432,22 +4448,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开系统设置"
-          }
-        }
-      }
-    },
-    "Open the Setup screen to see what is missing.": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abre la pantalla Configuración inicial para ver qué falta."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请打开“初始设置”，查看尚未完成的项目。"
           }
         }
       }
@@ -8480,18 +8480,18 @@
         }
       }
     },
-    "the daemon sent a reply this version cannot read (%@). This usually means the app and the background service are different versions; the Setup screen can reinstall it.": {
+    "the daemon sent a reply this version cannot read (%@). This usually means the app and the background service are different versions; open Setup in Settings to reinstall it.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "el daemon envió una respuesta que esta versión no puede leer (%@). Normalmente significa que la app y el servicio en segundo plano son de versiones distintas; la pantalla Configuración inicial puede reinstalarlo."
+            "value": "el daemon envió una respuesta que esta versión no puede leer (%@). Normalmente significa que la app y el servicio en segundo plano son de versiones distintas; en Configuración, abre Configuración inicial para reinstalarlo."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "后台服务返回了当前版本无法读取的响应（%1$@）。这通常表示应用与后台服务的版本不一致；可在“初始设置”页面重新安装后台服务。"
+            "value": "后台服务返回了当前版本无法读取的响应（%1$@）。这通常表示应用与后台服务的版本不一致；请在“设置”中打开“初始设置”，重新安装后台服务。"
           }
         }
       }

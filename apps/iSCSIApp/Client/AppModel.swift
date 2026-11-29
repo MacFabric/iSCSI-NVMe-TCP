@@ -76,7 +76,7 @@ final class AppModel: ObservableObject {
 
         // Read the targets the moment setup turns ready, whoever ran the
         // check. `refresh` reads them only when its own pass ends ready, and
-        // the Setup screen checks on its own — when it appears, on Re-check,
+        // Settings' Setup tab checks on its own — when it appears, on Re-check,
         // after each step's button — so a launch that started not ready used
         // to finish green with an empty Targets pane, until the next return
         // to the foreground or a save. On a launch that is ready at once,
@@ -96,9 +96,10 @@ final class AppModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Views read setup through this model (`isReady`, the sidebar's
-        // spinner and "!"), and observe only this model. Without passing its
-        // changes on, they redrew when something here happened to change too.
+        // Views read setup through this model (`isReady`, the window's Setup
+        // banner, Setup opening by itself), and observe only this model.
+        // Without passing its changes on, they redrew when something here
+        // happened to change too.
         setup.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
@@ -142,10 +143,10 @@ final class AppModel: ObservableObject {
     /// empty `targets` means "not read yet", not "no targets".
     @Published private(set) var hasReadTargets = false
 
-    /// Nothing to show on Targets *yet*: the list has not been read, and a
+    /// Nothing to show in the window *yet*: the list has not been read, and a
     /// read — or the setup check before it — is under way or has not started.
-    /// The screen shows progress for this rather than "Finish setup first",
-    /// which would be a claim nobody has checked.
+    /// The empty window shows progress for this rather than "Finish setup
+    /// first", which would be a claim nobody has checked.
     var isAwaitingFirstRead: Bool {
         !hasReadTargets && (isLoadingTargets || setup.isWorking || setup.reports.isEmpty)
     }

@@ -338,7 +338,7 @@ extension DaemonConnection {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
             throw Unreachable(reason:
-                String(localized: "the daemon sent a reply this version cannot read (\(String(describing: error))). This usually means the app and the background service are different versions; the Setup screen can reinstall it."))
+                String(localized: "the daemon sent a reply this version cannot read (\(String(describing: error))). This usually means the app and the background service are different versions; open Setup in Settings to reinstall it."))
         }
     }
 }
