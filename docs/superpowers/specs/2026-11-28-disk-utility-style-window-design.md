@@ -292,7 +292,12 @@ the traffic window; also in the Window menu and the menu bar drop-down.
   mount, unmount, detach and target editing work through the calls that
   daemon has; adding and editing servers and listing offered targets are
   unavailable, and the window says the background service needs updating,
-  with a button to Setup.
+  with a button to Setup. *As built:* this read-only mode is a safety net,
+  normally unreachable — against a build-59 daemon the version mismatch
+  leaves Setup's background-service step unsatisfied and the app reads no
+  targets while setup is not ready, so the window shows no servers (attached
+  disks under Other Attached Disks) with the Setup banner, and Setup opens,
+  until the service is updated.
 
 ### Setup in Settings
 

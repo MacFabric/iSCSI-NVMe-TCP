@@ -1407,7 +1407,7 @@ ran a detach that could force.
 that tag ended refused, and let a handler that resumes after it refresh the
 list instead of detaching. **What to look for:** a "forcing the layers beneath
 it" line after a Cancel at Force Eject (`docs/test-playbook.md`, the Disk
-Utility-style window, check 14).
+Utility-style window, check 16).
 
 ## 19. `hdiutil` is deprecated for attach and detach on macOS 27 (2026-11-05)
 
@@ -1858,6 +1858,40 @@ The cost is an error that reads wrong for as long as one refresh, and only
 after a reinstall and a failed read in a row. Left alone: telling these
 servers apart would mean remembering where each list came from, for a case
 nobody has seen.
+
+**Closed by the final review's fix wave (2026-11-28).** The locally grouped
+servers are no longer kept in the list server calls are made from:
+against an older daemon that list is empty, and the window draws the
+targets under display-only stand-ins (`ServerMembership.standIns`), which
+also cover any target a failed or older server list misses. A stand-in is
+never asked, edited or removed (`AppModel.isEditable`), and its detail says
+the background service did not list it. After a reinstall and a failed
+first list the stand-ins stay, read-only, until a list succeeds, and no
+call carries one of their ids.
+
+## 24. Use These Credentials replaces a working secret, and is offered where nothing is wrong (build 60, 2026-11-28)
+
+A target saved with another CHAP user than its server's discovery user
+shows a warning in its detail pane with Use These Credentials
+(`TargetWarningsView.credentialsOffer`). The button saves the target from
+its server, which gives it the server's user and has the daemon copy the
+server's discovery secret over the target's own (`saveTarget(_:fromServer:)`).
+Nothing asks first, and the secret it replaces is not kept: a target that
+was attaching with its own credentials stops attaching, and undoing it means
+typing the old secret again.
+
+The offer also stays for good where nothing is wrong. Discovery CHAP and
+target CHAP are configured apart on most targets, and a common TrueNAS setup
+uses one pair for discovery and another per target. Such a target is "saved
+with another CHAP user" permanently, and its pane carries a to-do that is
+not one.
+
+**Deferred to the owner** by the final review. What a fix would take: offer
+it only after an attach of the target failed authentication, or ask before
+replacing a saved secret, and say that the two pairs may differ on purpose.
+**What to look for:** `docs/test-playbook.md`, the Disk Utility-style window,
+check 24, with a target whose CHAP user differs from its server's on
+purpose.
 
 ## A note on method
 

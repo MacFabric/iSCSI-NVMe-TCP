@@ -256,17 +256,25 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
   `saveTarget(_:fromServer:)` copies the server's secret to the new target
   there. `saveServer` refuses an edit onto another saved server's address
   instead of merging them, which would leave one discovery secret under an id
-  nothing names. An edit that moves a server rewrites its targets' host and
-  port in the same turn, which changes their mount points, so it is refused
-  while any of them is logged in; removing a server removes its targets and
-  every secret, refused the same way. The app sends no server call before
-  `DaemonCapabilities.answersServers` holds (`serversSinceBuild`, 60):
-  asking a daemon a method it lacks drops the connection and logs out every
-  session. Against an older daemon it groups the saved targets into servers
-  itself, read-only (`ServerMembership.localGrouping`). A server is asked
-  what it offers when the window opens, when one never asked is expanded, on
-  Refresh and after its settings are saved — never on a timer or on coming to
-  the front, and the answers stay in memory.
+  nothing names, and any change of a saved server's protocol, which would
+  leave its targets owned by nothing. An edit that moves a server rewrites
+  its targets' host and port in the same turn, which changes their mount
+  points, so it is refused while any of them is logged in; removing a server
+  removes its targets and every secret, refused the same way, and refused
+  as changed when the server was edited while it waited for them. The app
+  sends no server call before `DaemonCapabilities.answersServers` holds
+  (`serversSinceBuild`, 60): asking a daemon a method it lacks drops the
+  connection and logs out every session. Against an older daemon it groups
+  the saved targets into servers itself, read-only
+  (`ServerMembership.standIns`, which also draws any target a failed server
+  list misses, so none is hidden). That read-only mode is a safety net and
+  normally unreachable: an older daemon is a version mismatch, which leaves
+  Setup's background-service step unsatisfied, and the app reads no targets
+  while setup is not ready, so the window shows no servers until Setup
+  updates the service. A server is asked what it offers when the
+  window opens, when one never asked is expanded, on Refresh and after its
+  settings are saved — never on a timer or on coming to the front, and the
+  answers stay in memory.
 - **CHAP secrets live in the System keychain, and must.** The data-protection
   keychain (`kSecUseDataProtectionKeychain`) is served by `secd`, a per-user
   agent; `iscsid` is a system-domain LaunchDaemon with no such service in its
@@ -315,7 +323,13 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
   3 s after the notification — two probes, not a timer — and any Detach the
   user starts cancels that look, so a refused Detach ends at the Force Eject
   question, not at the look's automatic force (one narrower path to a force
-  remains: `docs/open-questions.md` item 18a).
+  remains: `docs/open-questions.md` item 18a). A disk that goes with no
+  notification to start that (every volume unmounted, then an eject in Disk
+  Utility or `hdiutil detach`), or after the last look, is caught by the
+  next `reconcile`, on return to the front (`UnnoticedEject`): only for an
+  attachment the list had a device for, when `hdiutil` answered without the
+  image and the device node is gone, never for a raw device or with an
+  attach, detach or other operation under way on it.
 - **The main window is Disk Utility's shape** (since build 60): servers,
   targets and volumes in a sidebar outline, the selection's detail beside it,
   Attach, Mount, Unmount and Detach in the toolbar. The views draw
