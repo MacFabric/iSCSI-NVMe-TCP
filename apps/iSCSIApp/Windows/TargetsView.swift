@@ -363,7 +363,8 @@ private struct TargetRow: View {
     }
 
     private var status: Status {
-        if row.isAttached { return .on }
+        // Attached with nothing mounted stays yellow: green is mounted.
+        if row.isAttached, row.attachment?.mountedNothing == false { return .on }
         if failure != nil { return .failed }
         if row.attachment != nil || row.session != nil { return .partial }
         return .off

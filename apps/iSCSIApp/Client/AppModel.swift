@@ -185,7 +185,8 @@ final class AppModel: ObservableObject {
         let autoAttachFailure: PresentableError?
         var id: String { target.id }
 
-        var isAttached: Bool { attachment?.isFullyAttached ?? false }
+        /// The disk exists, whether or not anything of it is mounted.
+        var isAttached: Bool { attachment?.isAttached ?? false }
         var volumePath: String? { attachment?.volumePaths.first }
     }
 
@@ -392,7 +393,7 @@ final class AppModel: ObservableObject {
             // already tried the password macOS saved for it; without one it
             // stays locked, quietly. The row says so, and Disk Utility's Mount
             // unlocks it and can save the password for next time.
-            if !attachment.isFullyAttached, attachment.lockedVolumes.isEmpty,
+            if attachment.mountedNothing, attachment.lockedVolumes.isEmpty,
                let device = attachment.device {
                 let unit = target.isNVMe ? String(localized: "namespace") : "LUN"
                 if attachment.isBlank == true {
@@ -459,8 +460,9 @@ final class AppModel: ObservableObject {
     var orphans: [Attachment] { attachments.attachments.filter(\.isOrphan) }
 
     /// What an orphan is, from its mount source: the volume's name if one is
-    /// mounted, otherwise the target and unit it was attached as.
-    static func orphanTitle(_ orphan: Attachment) -> String {
+    /// mounted, otherwise the target and unit it was attached as. Nonisolated:
+    /// `Attachment.summary` titles orphans with it.
+    nonisolated static func orphanTitle(_ orphan: Attachment) -> String {
         if let volume = orphan.volumePaths.first { return URL(fileURLWithPath: volume).lastPathComponent }
         guard let unit = orphan.mountSource.flatMap(AutoAttachRun.mountedUnit) else { return orphan.tag }
         return "\(unit.name) \(unit.isNVMe ? String(localized: "namespace") : "LUN") \(unit.unit)"
@@ -492,6 +494,66 @@ final class AppModel: ObservableObject {
         } catch {
             present(error, doing: String(localized: "Detaching “\(name)”"))
         }
+    }
+
+    /// Mount on a volume: it alone, on a disk that stays attached either way.
+    func mount(_ volume: VolumeInfo, ofTargetID id: String) async {
+        guard let attachment = attachments.attachments.first(where: { $0.targetID == id })
+        else { return }
+        do {
+            try await withBusy(id) { try await attachments.mount(volume, tag: attachment.tag) }
+        } catch {
+            present(error, doing: String(localized: "Mounting “\(volume.name)”"))
+        }
+    }
+
+    /// Unmount on a volume: the disk and its session stay.
+    func unmount(_ volume: VolumeInfo, ofTargetID id: String) async {
+        guard let attachment = attachments.attachments.first(where: { $0.targetID == id })
+        else { return }
+        do {
+            try await withBusy(id) { try await attachments.unmount(volume, tag: attachment.tag) }
+        } catch {
+            present(error, doing: String(localized: "Unmounting “\(volume.name)”"))
+        }
+    }
+
+    /// Mount on a target: every volume of its disk that is not mounted, as
+    /// Disk Utility's Mount does for a disk.
+    func mountAll(ofTargetID id: String) async {
+        await changeAll(ofTargetID: id, mounting: true)
+    }
+
+    /// Unmount on a target: every mounted volume of its disk, which stays
+    /// attached.
+    func unmountAll(ofTargetID id: String) async {
+        await changeAll(ofTargetID: id, mounting: false)
+    }
+
+    /// `mountAll` and `unmountAll`. Each volume is tried, since one that
+    /// refuses — locked, or in use — is no reason to leave the rest, and the
+    /// first refusal is the one alert.
+    private func changeAll(ofTargetID id: String, mounting: Bool) async {
+        guard let attachment = attachments.attachments.first(where: { $0.targetID == id })
+        else { return }
+        var failure: (error: Error, volume: String)?
+        await withBusy(id) {
+            for volume in attachment.volumes where volume.isMounted != mounting {
+                do {
+                    if mounting {
+                        try await attachments.mount(volume, tag: attachment.tag)
+                    } else {
+                        try await attachments.unmount(volume, tag: attachment.tag)
+                    }
+                } catch {
+                    if failure == nil { failure = (error, volume.name) }
+                }
+            }
+        }
+        guard let failure else { return }
+        present(failure.error, doing: mounting
+                ? String(localized: "Mounting “\(failure.volume)”")
+                : String(localized: "Unmounting “\(failure.volume)”"))
     }
 
     func reveal(_ row: Row) {

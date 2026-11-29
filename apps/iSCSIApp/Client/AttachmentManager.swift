@@ -19,6 +19,10 @@
 //  Each volume is then remounted `noatime` (`NoATimeRemount`): on a LUN, an
 //  access-time update is a write to the target.
 //
+//  After that, a volume can be unmounted and mounted again on its own
+//  (`unmount`, `mount`) while the disk stays attached. So a volume going away
+//  is no longer the disk going away (`UnmountOutcome`).
+//
 
 import AppKit
 import Foundation
@@ -34,9 +38,14 @@ struct Attachment: Identifiable, Equatable, Sendable {
     let hiddenPath: String
     /// /dev/diskN of the attached raw image, when the image layer is up.
     var device: String?
-    /// Where the user's data actually appears. Empty when the LUN is blank or
-    /// carries a filesystem macOS will not mount.
-    var volumePaths: [String]
+    /// The volumes on the disk that a person could mount, mounted or not,
+    /// as `diskutil` lists them (`DiskVolumes`). Empty while there is no
+    /// device.
+    var volumes: [VolumeInfo]
+    /// Where the user's data actually appears. Empty when the LUN is blank,
+    /// carries a filesystem macOS will not mount, or has every volume
+    /// unmounted.
+    var volumePaths: [String] { volumes.compactMap(\.mountPoint) }
     /// The FSKit mount's source URL, kept for an orphan: with no record
     /// behind it, this is the only thing that says what it is.
     var mountSource: String? = nil
@@ -57,9 +66,28 @@ struct Attachment: Identifiable, Equatable, Sendable {
     /// while there is no device.
     var engine: ImageAttachEngine? = nil
 
-    /// Up as far as it was meant to go: a mounted volume, or for a raw
-    /// device, the device.
-    var isFullyAttached: Bool { device != nil && (isRawDevice || !volumePaths.isEmpty) }
+    /// The disk exists. Whether anything of it is mounted is a separate
+    /// question: an attached disk can have every volume unmounted, and is
+    /// still attached — for the sidebar, auto-attach, the update guard and
+    /// the menu bar alike.
+    var isAttached: Bool { device != nil }
+    /// Attached to be mounted, with nothing mounted: blank, unreadable,
+    /// locked, or every volume unmounted. A raw device mounts nothing on
+    /// purpose.
+    var mountedNothing: Bool { device != nil && !isRawDevice && volumePaths.isEmpty }
+    /// What the sidebar tree is built from (`SidebarTree.build`).
+    var summary: AttachmentSummary {
+        AttachmentSummary(tag: tag, targetID: targetID,
+                          // A target's row takes its title from the record.
+                          title: isOrphan ? AppModel.orphanTitle(self) : "",
+                          device: device.map(Self.diskIdentifier),
+                          isRawDevice: isRawDevice, volumes: volumes)
+    }
+    /// `disk8` for `/dev/disk8`: a disk as `diskutil`, `DiskVolumes` and
+    /// `VolumeInfo` name it.
+    static func diskIdentifier(_ node: String) -> String {
+        node.hasPrefix("/dev/") ? String(node.dropFirst("/dev/".count)) : node
+    }
     /// The device's character node, which is what a hypervisor opens:
     /// `/dev/rdiskN` for `/dev/diskN`.
     var rawDeviceNode: String? {
@@ -73,8 +101,10 @@ struct Attachment: Identifiable, Equatable, Sendable {
     /// What a detach found still up afterwards.
     struct Layers: Sendable {
         let device: String?
-        let volumePaths: [String]
+        let volumes: [VolumeInfo]
         let fskitMountPoint: String?
+
+        var volumePaths: [String] { volumes.compactMap(\.mountPoint) }
 
         var description: String {
             var parts: [String] = []
@@ -109,6 +139,43 @@ enum DetachError: LocalizedError, Equatable {
             return String(localized: "Quit the apps using files on it — Finder windows and Terminal sessions inside it count — and detach again.")
         case .incomplete:
             return String(localized: "Detach again. If the storage device is unreachable, detaching waits for it to answer.")
+        }
+    }
+}
+
+/// Mounting or unmounting one volume of an attached disk went wrong. Each
+/// case carries the volume's name.
+enum VolumeError: LocalizedError {
+    /// The unmount was refused because something has a file open on the
+    /// volume. Never forced: the disk stays attached either way, so there is
+    /// no layer underneath that forcing would free.
+    case inUse(String)
+    /// Encrypted and locked, and no password macOS saved for it unlocked it.
+    case locked(String)
+    /// Anything else, with the tool's own words.
+    case failed(String, detail: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .inUse(let name):
+            return String(localized: "“\(name)” is in use, so it was not unmounted.")
+        case .locked(let name):
+            return String(localized: "“\(name)” is encrypted and locked, and no password saved on this Mac unlocks it.")
+        case .failed(let name, let detail):
+            return String(localized: "macOS reported a problem with “\(name)”: \(detail)")
+        }
+    }
+
+    var recoverySuggestion: String? {
+        switch self {
+        case .inUse:
+            return String(localized: "Quit the apps using files on it — Finder windows and Terminal sessions inside it count — and unmount again.")
+        case .locked:
+            // Disk Utility asks for the password and can save it in the
+            // login keychain, where `EncryptedVolumePassword` finds it.
+            return String(localized: "Mount it once in Disk Utility, which asks for its password, and tick “Remember this password in my keychain”. From then on this app unlocks it.")
+        case .failed:
+            return nil
         }
     }
 }
@@ -178,60 +245,209 @@ final class AttachmentManager: ObservableObject {
     /// snapshotting what is mounted and publishing the result (the blocking
     /// `hdiutil info` probe runs off the main actor), and the main actor is free
     /// during that suspension. A `detach` — a Detach tap, or a Finder eject via
-    /// `volumeDisappeared` — or an `attach` that lands in that window would be
-    /// clobbered when `reconcile` resumes and overwrites the whole list,
-    /// resurrecting a volume the user just removed or dropping one just added.
-    /// So `reconcile` captures this on entry and skips its publish if anyone
-    /// mutated the list while it was probing; a later foreground/refresh
-    /// reconciles again from the settled state.
+    /// `volumeDisappeared` — an `attach`, or a volume refresh that lands in that
+    /// window would be clobbered when `reconcile` resumes and overwrites the
+    /// whole list, resurrecting a volume the user just removed or dropping one
+    /// just added. So `reconcile` captures this on entry and skips its publish
+    /// if anyone mutated the list while it was probing; a later
+    /// foreground/refresh reconciles again from the settled state.
+    /// `refreshVolumes` checks it the same way, and reads again instead.
     private var attachmentsGeneration = 0
 
     private var unmountObserver: NSObjectProtocol?
+    private var mountObserver: NSObjectProtocol?
 
     init() {
         // A Finder eject takes down the APFS volume and disk image but leaves
         // the FSKit mount — and the iSCSI session behind it — running until
-        // noticed. NSWorkspace rather than DiskArbitration: "did a volume go
-        // away" is exactly what the workspace notification answers.
-        unmountObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        // noticed; an Unmount leaves the disk attached, and only its volume
+        // list changes. NSWorkspace rather than DiskArbitration: "did a volume
+        // go away, or come" is exactly what the workspace notifications answer.
+        let center = NSWorkspace.shared.notificationCenter
+        unmountObserver = center.addObserver(
             forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
             else { return }
             MainActor.assumeIsolated { self?.volumeDisappeared(at: url.path) }
         }
+        mountObserver = center.addObserver(
+            forName: NSWorkspace.didMountNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL
+            else { return }
+            MainActor.assumeIsolated { self?.volumeAppeared(at: url.path) }
+        }
     }
 
-    /// A volume we put there has gone. Take down what is left underneath it.
+    /// A volume we put there has gone. That is the disk going only if the
+    /// disk went with it: Unmount leaves the disk attached, while ejecting it
+    /// in Finder takes the disk image away too (`UnmountOutcome`). The app's
+    /// own `unmount` lands here as well, and the disk it leaves attached is
+    /// what keeps that from becoming a detach.
     private func volumeDisappeared(at path: String) {
-        // A raw device's volumes, if someone mounted one by hand, are not
-        // what this app attached, and unmounting one is no eject of the disk.
-        guard let orphan = attachments.first(where: { $0.volumePaths.contains(path) }),
-              !orphan.isRawDevice
+        // Not ours: most notifications are for other disks, and stop here.
+        guard let owner = attachments.first(where: { $0.volumePaths.contains(path) })
         else { return }
-        Task {
-            // detach() tolerates layers already gone, so one path handles both
-            // Finder ejects and the Detach button.
-            do {
-                try await detach(tag: orphan.tag)
-            } catch DetachError.inUse {
-                // Forced only once Finder has taken every filesystem on the
-                // device down: what refused is the image or the FSKit volume
-                // beneath them, which nothing can have a file open on any more.
-                // That is the wedged-image case (docs/resilience.md), where a
-                // forced detach is the only thing that frees DiskArbitration —
-                // and every disk client on the Mac with it.
-                guard let left = attachments.first(where: { $0.tag == orphan.tag }),
-                      left.volumePaths.isEmpty else { return }
-                attachLog.notice("after a Finder eject of \(path, privacy: .public): forcing the layers beneath it")
-                do { try await detach(tag: orphan.tag, force: true) } catch {
-                    attachLog.error("after a Finder eject of \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                }
-            } catch {
-                // Left listed, for the Detach button to try again.
+        Task { await settle(owner, afterChangeAt: path) }
+    }
+
+    /// A volume has been mounted. If it is on one of our disks — by Mount
+    /// here, by Disk Utility, or by unlocking it — its disk's list changes.
+    private func volumeAppeared(at path: String) {
+        // Not yet among the mount points the list knows, so matched by its
+        // device as well. The mount table does not block.
+        let device = Self.mountTable().first { $0.on == path }
+            .map { Attachment.diskIdentifier($0.from) }
+        guard let owner = attachments.first(where: { attachment in
+            attachment.volumePaths.contains(path)
+                || attachment.volumes.contains { $0.device == device }
+        }) else { return }
+        Task { await settle(owner, afterChangeAt: path) }
+    }
+
+    /// What a mount or unmount of one of `owner`'s volumes means
+    /// (`UnmountOutcome`), done.
+    private func settle(_ owner: Attachment, afterChangeAt path: String) async {
+        let image = Self.hiddenDirectory(tag: owner.tag).appendingPathComponent("lun0.img").path
+        // `hdiutil info` is a subprocess: off the main actor.
+        let stillAttached = await Task.detached { Self.attachedDevice(forImage: image) != nil }.value
+        switch UnmountOutcome.after(isOurVolume: true, isRawDevice: owner.isRawDevice,
+                                    deviceStillAttached: stillAttached) {
+        case .ignore:
+            return
+        case .refreshVolumes:
+            await refreshVolumes(tag: owner.tag)
+        case .detachTheRest:
+            await detachTheRest(of: owner, after: path)
+        }
+    }
+
+    /// The disk under a volume we put there has gone: take down what is left
+    /// underneath it.
+    private func detachTheRest(of orphan: Attachment, after path: String) async {
+        // detach() tolerates layers already gone, so one path handles both
+        // Finder ejects and the Detach button.
+        do {
+            try await detach(tag: orphan.tag)
+        } catch DetachError.inUse {
+            // Forced only once Finder has taken every filesystem on the
+            // device down: what refused is the image or the FSKit volume
+            // beneath them, which nothing can have a file open on any more.
+            // That is the wedged-image case (docs/resilience.md), where a
+            // forced detach is the only thing that frees DiskArbitration —
+            // and every disk client on the Mac with it.
+            guard let left = attachments.first(where: { $0.tag == orphan.tag }),
+                  left.volumePaths.isEmpty else { return }
+            attachLog.notice("after a Finder eject of \(path, privacy: .public): forcing the layers beneath it")
+            do { try await detach(tag: orphan.tag, force: true) } catch {
                 attachLog.error("after a Finder eject of \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
+        } catch {
+            // Left listed, for the Detach button to try again.
+            attachLog.error("after a Finder eject of \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Unmounts one volume of an attached disk; the disk and its session stay.
+    /// Never forced: a volume in use is refused (`VolumeError.inUse`).
+    func unmount(_ volume: VolumeInfo, tag: String) async throws {
+        let outcome = await Task.detached { Result { try Self.unmountVolume(volume) } }.value
+        await refreshVolumes(tag: tag)
+        try outcome.get()
+    }
+
+    /// Mounts one volume of an attached disk, unlocking it first with the
+    /// password macOS saved for it if it is locked (`VolumeError.locked`
+    /// when there is none), and remounts it `noatime`.
+    func mount(_ volume: VolumeInfo, tag: String) async throws {
+        // Off the main actor: `diskutil` blocks, and reading a saved
+        // password can wait on the keychain's own prompt.
+        let outcome = await Task.detached { Result { try Self.mountVolume(volume) } }.value
+        // Either way: an unlock that worked before the mount failed has
+        // changed the list too.
+        await refreshVolumes(tag: tag)
+        try outcome.get()
+    }
+
+    /// Re-reads one attachment's volumes from `diskutil` and publishes them.
+    ///
+    /// Respects `attachmentsGeneration`, but reads again rather than skip:
+    /// what landed meanwhile may be a `reconcile` that listed the disk before
+    /// this change, and skipping would leave a volume shown mounted after it
+    /// went. Three reads are plenty; the next refresh settles anything left.
+    private func refreshVolumes(tag: String) async {
+        for _ in 0 ..< 3 {
+            guard let attachment = attachments.first(where: { $0.tag == tag }),
+                  let device = attachment.device else { return }
+            let isRaw = attachment.isRawDevice
+            let generation = attachmentsGeneration
+            let (volumes, locked) = await Task.detached { () -> ([VolumeInfo], [String]) in
+                let volumes = Self.volumes(ofDevice: device)
+                // By `lockedVolumes`' rule, as `reconcile` reads it.
+                return (volumes, isRaw ? [] : Self.lockedVolumes(
+                    device: device, ifNoneOf: volumes.compactMap(\.mountPoint)))
+            }.value
+            guard generation == attachmentsGeneration else { continue }
+            guard let index = attachments.firstIndex(where: { $0.tag == tag }) else { return }
+            attachments[index].volumes = volumes
+            attachments[index].lockedVolumes = locked
+            attachmentsGeneration &+= 1
+            return
+        }
+    }
+
+    /// `unmount`'s blocking half. A refusal is re-asked before it counts, as
+    /// in `tearDown`: the volume may have gone anyway.
+    nonisolated private static func unmountVolume(_ volume: VolumeInfo) throws {
+        let result = try? run("/usr/sbin/diskutil", ["unmount", volume.device])
+        guard result?.status != 0, mountPoint(ofVolume: volume.device) != nil else { return }
+        let detail = result?.combined ?? String(localized: "diskutil did not run")
+        attachLog.notice("could not unmount \(volume.device, privacy: .public): \(detail, privacy: .public)")
+        // DiskArbitration words a refusal over open files as a dissent,
+        // naming the process when it knows it, or as the kernel's EBUSY.
+        if ["dissent", "busy"].contains(where: { detail.localizedCaseInsensitiveContains($0) }) {
+            throw VolumeError.inUse(volume.name)
+        }
+        throw VolumeError.failed(volume.name, detail: detail)
+    }
+
+    /// `mount`'s blocking half. A locked volume goes through the attach's own
+    /// unlock (`unlockWithSavedPassword`), which mounts it as well.
+    nonisolated private static func mountVolume(_ volume: VolumeInfo) throws {
+        if volume.isLocked {
+            let locked = LockedAPFSVolumes.Volume(name: volume.name, identifier: volume.device,
+                                                  uuid: volume.volumeUUID)
+            guard unlockWithSavedPassword(locked) else { throw VolumeError.locked(volume.name) }
+        }
+        // Whatever the unlock did not mount; for a mounted volume, `diskutil`
+        // only says so.
+        if mountPoint(ofVolume: volume.device) == nil {
+            let result = try? run("/usr/sbin/diskutil", ["mount", volume.device])
+            if result?.status != 0, mountPoint(ofVolume: volume.device) == nil {
+                throw VolumeError.failed(volume.name,
+                                         detail: result?.combined ?? String(localized: "diskutil did not run"))
+            }
+        }
+        // Mounted by the time `diskutil` returns; the table can trail by a
+        // moment.
+        var point = mountPoint(ofVolume: volume.device)
+        for _ in 0 ..< 8 where point == nil {
+            Thread.sleep(forTimeInterval: 0.25)
+            point = mountPoint(ofVolume: volume.device)
+        }
+        guard let point else {
+            attachLog.error("mounted \(volume.device, privacy: .public), but the mount table does not show it; access times left on")
+            return
+        }
+        disableAccessTimes(on: [point])
+    }
+
+    /// Where the volume `device` (`disk9s1`) is mounted, from the mount
+    /// table, which names it `/dev/disk9s1`: no subprocess, and it cannot
+    /// block on a wedged target.
+    nonisolated private static func mountPoint(ofVolume device: String) -> String? {
+        mountTable().first { $0.from == "/dev/" + device }?.on
     }
 
 
@@ -381,14 +597,28 @@ final class AttachmentManager: ObservableObject {
             let after = Self.unlockSavedVolumes(device: result.device, volumes: result.volumes)
             return (result.device, after.volumes, isBlank, after.locked)
         }.value
-        let served = probe.device == nil ? nil
-            : await Task.detached { Self.attachedEngine(forImage: imagePath) }.value
+        // What the disk ended up as: its engine, and every volume on it that
+        // can be mounted and unmounted, mounted or not.
+        var served: ImageAttachEngine?
+        var volumes: [VolumeInfo] = []
+        if let device = probe.device {
+            (served, volumes) = await Task.detached {
+                (Self.attachedEngine(forImage: imagePath), Self.volumes(ofDevice: device))
+            }.value
+        }
+        // `hdiutil` said where the volumes mounted, and `diskutil` now says
+        // what the app shows. They should agree; if not, say so in the log.
+        let listed = Set(volumes.compactMap(\.mountPoint))
+        let unlisted = probe.volumes.filter { !listed.contains($0) }
+        if !unlisted.isEmpty {
+            attachLog.error("hdiutil reports \(unlisted.joined(separator: ", "), privacy: .public) mounted, but diskutil lists no volume of \(probe.device ?? "the disk", privacy: .public) there")
+        }
 
         // Recorded before anything else can go wrong: throwing after the
         // layers are up leaves them mounted but invisible — not listed, not
         // detachable.
         let attachment = Attachment(tag: tag, targetID: targetID, hiddenPath: hiddenPath,
-                                    device: probe.device, volumePaths: probe.volumes,
+                                    device: probe.device, volumes: volumes,
                                     isBlank: probe.isBlank, lockedVolumes: probe.locked,
                                     isRawDevice: raw, engine: served)
         attachments.removeAll { $0.tag == tag }
@@ -433,7 +663,7 @@ final class AttachmentManager: ObservableObject {
             // Something is still up: keep it listed — and detachable — as it is.
             if let index = attachments.firstIndex(where: { $0.tag == tag }) {
                 attachments[index].device = left.device
-                attachments[index].volumePaths = left.volumePaths
+                attachments[index].volumes = left.volumes
             }
         } else {
             attachments.removeAll { $0.tag == tag }
@@ -482,7 +712,7 @@ final class AttachmentManager: ObservableObject {
         let fskitMounted = isMounted(mountPoint)
         guard device != nil || fskitMounted else { return nil }
         return Attachment.Layers(device: device,
-                                 volumePaths: device.map { mountPoints(ofDevice: $0) } ?? [],
+                                 volumes: device.map { volumes(ofDevice: $0) } ?? [],
                                  fskitMountPoint: fskitMounted ? mountPoint : nil)
     }
 
@@ -539,16 +769,18 @@ final class AttachmentManager: ObservableObject {
         }
         let probes = candidates
         let found = await Task.detached { () -> [Attachment] in
-            probes.map { candidate in
-                let device = Self.attachedDevice(forImage: candidate.imagePath)
-                let volumes = device.map { Self.mountPoints(ofDevice: $0) } ?? []
+            let devices = probes.map { Self.attachedDevice(forImage: $0.imagePath) }
+            // One pair of `diskutil` listings serves every disk.
+            let listings = devices.contains { $0 != nil } ? Self.diskListings() : nil
+            return zip(probes, devices).map { candidate, device in
+                let volumes = device.map { Self.volumes(ofDevice: $0, in: listings) } ?? []
                 return Attachment(
                     tag: candidate.tag, targetID: candidate.targetID,
                     hiddenPath: candidate.hiddenPath, device: device,
-                    volumePaths: volumes,
+                    volumes: volumes,
                     mountSource: candidate.source,
-                    lockedVolumes: candidate.isRawDevice
-                        ? [] : Self.lockedVolumes(device: device, ifNoneOf: volumes),
+                    lockedVolumes: candidate.isRawDevice ? [] : Self.lockedVolumes(
+                        device: device, ifNoneOf: volumes.compactMap(\.mountPoint)),
                     isRawDevice: candidate.isRawDevice,
                     engine: device == nil ? nil : Self.attachedEngine(forImage: candidate.imagePath))
             }
@@ -769,19 +1001,7 @@ final class AttachmentManager: ObservableObject {
         guard !locked.isEmpty else { return (volumes, []) }
         var unlockedAny = false
         for volume in locked {
-            guard let uuid = volume.uuid,
-                  let password = EncryptedVolumePassword.saved(forVolumeUUID: uuid) else { continue }
-            // Unprivileged, and it mounts the volume as well (0.28 s on the
-            // 26 VM). On stdin, so the password is in no argument list.
-            let result = try? run("/usr/sbin/diskutil",
-                                  ["apfs", "unlockVolume", volume.identifier, "-stdinpassphrase"],
-                                  input: password)
-            if result?.status == 0 {
-                unlockedAny = true
-                attachLog.log("unlocked \(volume.name, privacy: .public) (\(volume.identifier, privacy: .public)) with its saved password")
-            } else {
-                attachLog.notice("could not unlock \(volume.name, privacy: .public) with its saved password: \(result?.combined ?? "diskutil did not run", privacy: .public)")
-            }
+            if unlockWithSavedPassword(volume) { unlockedAny = true }
         }
         guard unlockedAny else {
             let names = locked.map(\.name)
@@ -797,6 +1017,52 @@ final class AttachmentManager: ObservableObject {
         }
         disableAccessTimes(on: mounted)
         return (mounted, lockedVolumes(device: device, ifNoneOf: mounted))
+    }
+
+    /// Unlocks one locked encrypted volume with the password macOS saved for
+    /// it, which mounts it as well. False when there is no saved password or
+    /// it did not unlock; both are only logged. The attach's unlock and
+    /// Mount's.
+    nonisolated private static func unlockWithSavedPassword(_ volume: LockedAPFSVolumes.Volume) -> Bool {
+        guard let uuid = volume.uuid,
+              let password = EncryptedVolumePassword.saved(forVolumeUUID: uuid) else { return false }
+        // Unprivileged, and it mounts the volume as well (0.28 s on the
+        // 26 VM). On stdin, so the password is in no argument list.
+        let result = try? run("/usr/sbin/diskutil",
+                              ["apfs", "unlockVolume", volume.identifier, "-stdinpassphrase"],
+                              input: password)
+        if result?.status == 0 {
+            attachLog.log("unlocked \(volume.name, privacy: .public) (\(volume.identifier, privacy: .public)) with its saved password")
+            return true
+        }
+        attachLog.notice("could not unlock \(volume.name, privacy: .public) with its saved password: \(result?.combined ?? "diskutil did not run", privacy: .public)")
+        return false
+    }
+
+    /// `diskutil list -plist` and `diskutil apfs list -plist`, which
+    /// `DiskVolumes` reads together; read once, they serve any number of
+    /// disks. nil when the first cannot be read. The APFS listing is empty
+    /// when it cannot be: a disk without APFS needs none, and `DiskVolumes`
+    /// then lists no APFS volume rather than guess whether one is locked.
+    nonisolated private static func diskListings() -> (list: Data, apfs: Data)? {
+        guard let list = try? run("/usr/sbin/diskutil", ["list", "-plist"]), list.status == 0
+        else { return nil }
+        let apfs = (try? run("/usr/sbin/diskutil", ["apfs", "list", "-plist"]))
+            .flatMap { $0.status == 0 ? $0.stdout : nil }
+        return (list.stdout, apfs ?? Data())
+    }
+
+    /// The volumes on `device` (`/dev/diskN`) a person could mount, mounted
+    /// or not. Empty when `diskutil` could not be read.
+    nonisolated private static func volumes(ofDevice device: String,
+                                            in listings: (list: Data, apfs: Data)?) -> [VolumeInfo] {
+        guard let listings else { return [] }
+        return DiskVolumes.volumes(onDisk: Attachment.diskIdentifier(device),
+                                   list: listings.list, apfsList: listings.apfs)
+    }
+
+    nonisolated private static func volumes(ofDevice device: String) -> [VolumeInfo] {
+        volumes(ofDevice: device, in: diskListings())
     }
 
     nonisolated private static func isMounted(_ path: String) -> Bool {

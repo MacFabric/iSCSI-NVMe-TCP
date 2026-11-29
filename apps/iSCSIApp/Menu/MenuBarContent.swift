@@ -2,8 +2,10 @@
 //  MenuBarContent.swift
 //  What drops down from the menu bar.
 //
-//  The fast path: see what is mounted, mount or unmount it, get to it in Finder.
-//  Anything that needs typing lives in the window.
+//  The fast path: see what is attached, attach or eject it, get to it in
+//  Finder. A row is attached while its disk exists, even with every volume
+//  unmounted, and then offers Eject. Mounting and unmounting single volumes,
+//  and anything that needs typing, live in the window.
 //
 //  What closes it, as in Control Center: an item that goes somewhere else (a
 //  window, Settings, Finder, the update check) closes it, and one whose result
