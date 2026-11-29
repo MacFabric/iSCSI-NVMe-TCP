@@ -18,6 +18,10 @@ struct MainToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
+        // What pushes the five to the trailing edge. With the window's title
+        // removed nothing else fills the leading side, and on the test VM
+        // (build 60.5) they sat against the sidebar.
+        ToolbarSpacer(.flexible, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .attach)
         }
