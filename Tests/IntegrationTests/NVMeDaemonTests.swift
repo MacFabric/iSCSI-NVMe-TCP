@@ -229,4 +229,30 @@ struct NVMeXPCServiceTests {
         #expect(found.map(\.targetIQN) == [nqn])
         #expect(found[0].addresses == ["192.168.20.1:4420"])
     }
+
+    /// The server's stored protocol picks the discovery, since a server with
+    /// no targets has no name to read it from.
+    @Test func discoverServerAsksAnNVMeServerForItsSubsystems() async throws {
+        var config = MockNVMeConfig()
+        config.discoveryEntries = [(subnqn: nqn, traddr: "192.168.20.1", trsvcid: "4420")]
+        let (core, _, cleanup) = makeDualDaemon(nvmeConfig: config)
+        defer { cleanup() }
+        let service = ISCSIXPCService(core: core, targets: TargetStore(url: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("targets.json")))
+        let server = ServerRecord(id: UUID().uuidString, host: "nas", port: 4420, isNVMe: true)
+        let (_, saveError) = await withCheckedContinuation { c in
+            service.saveServer((try? JSONEncoder().encode(server)) ?? Data()) {
+                c.resume(returning: ($0, $1))
+            }
+        }
+        #expect(saveError == nil)
+        let data: Data = try await withCheckedThrowingContinuation { c in
+            service.discoverServer(id: server.id) { data, error in
+                if let error { c.resume(throwing: error) } else { c.resume(returning: data!) }
+            }
+        }
+        let found = try JSONDecoder().decode([DiscoveredTargetInfo].self, from: data)
+        #expect(found.map(\.targetIQN) == [nqn])
+    }
 }

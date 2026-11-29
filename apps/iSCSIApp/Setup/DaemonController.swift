@@ -338,8 +338,11 @@ enum DaemonConnection {
         }
     }
 
+    /// Every answer is remembered (`knownInfo`): it is what the server calls
+    /// are gated on, so a daemon updated since launch is noticed at the next
+    /// setup check rather than the next launch.
     static func info() async throws -> DaemonInfo {
-        try await call { proxy, finish in
+        let info: DaemonInfo = try await call { proxy, finish in
             proxy.daemonInfo { data, error in
                 if let error {
                     finish(.failure(error))
@@ -350,6 +353,8 @@ enum DaemonConnection {
                 }
             }
         }
+        remember(info)
+        return info
     }
 
     /// Open a connection, hand the proxy to `body`, and bridge the reply

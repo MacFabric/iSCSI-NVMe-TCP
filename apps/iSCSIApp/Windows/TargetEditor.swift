@@ -1,401 +1,13 @@
 //
-//  TargetsView.swift
-//  The screen people spend their time in, laid out like System Settings'
-//  Network pane: iSCSI and NVMe/TCP each in a group of their own, a row per
-//  target with its state and an Attach/Detach button, and + and − at the
-//  foot of each group.
+//  TargetEditor.swift
+//  The sheet that adds or edits one target: its address and name, network,
+//  attach at login, access, CHAP, write safety, local cache and volumes.
 //
 
 import AppKit
-import ServiceManagement
 import SwiftUI
 import InitiatorShared
 import iSCSIKit
-
-/// Which group a target sits in, and which protocol a new one starts on.
-/// Read off the name's prefix like everywhere else — there is no stored
-/// discriminator to consult.
-private enum TargetKind: String, CaseIterable, Identifiable {
-    case iSCSI, nvme
-    var id: String { rawValue }
-    var isNVMe: Bool { self == .nvme }
-    var title: String { isNVMe ? "NVMe/TCP" : "iSCSI" }
-}
-
-struct TargetsView: View {
-    @ObservedObject var model: AppModel
-    @State private var editing: TargetRecord?
-    @State private var adding: TargetKind?
-    /// What a group's − acts on. One selection across both groups, as in
-    /// System Settings; a group's − is live only when it holds it.
-    @State private var selection: String?
-    /// Waiting on the Remove confirmation.
-    @State private var removing: TargetRecord?
-
-    var body: some View {
-        let rows = model.rows
-        Group {
-            if rows.isEmpty && model.isAwaitingFirstRead {
-                ProgressView(String(localized: "Loading targets…"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if rows.isEmpty && !model.isReady {
-                notReady
-            } else {
-                Form {
-                    ForEach(TargetKind.allCases) { kind in
-                        section(kind, rows: rows.filter { $0.target.isNVMe == kind.isNVMe })
-                    }
-                    let orphans = model.orphans
-                    if !orphans.isEmpty {
-                        orphanSection(orphans)
-                    }
-                }
-                .formStyle(.grouped)
-                .alert(removing.map { String(localized: "Remove “\($0.displayName)”?") } ?? "",
-                       isPresented: Binding(get: { removing != nil },
-                                            set: { if !$0 { removing = nil } }),
-                       presenting: removing) { target in
-                    Button(String(localized: "Remove"), role: .destructive) {
-                        if selection == target.id { selection = nil }
-                        Task { await model.delete(target) }
-                    }
-                    Button(String(localized: "Cancel"), role: .cancel) {}
-                } message: { target in
-                    Text(removalMessage(for: target))
-                }
-            }
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if model.targets.contains(where: \.autoAttach) && model.loginItemStatus != .enabled {
-                LoginItemBanner(model: model)
-            }
-        }
-        .navigationTitle(String(localized: "Targets"))
-        // A removed target takes its selection with it, or the − would stay
-        // live for a row that is no longer there.
-        .onChange(of: model.targets.map(\.id)) { _, ids in
-            if let selection, !ids.contains(selection) { self.selection = nil }
-        }
-        .sheet(item: $adding) { kind in
-            TargetEditor(model: model, target: nil, nvme: kind.isNVMe)
-        }
-        .sheet(item: $editing) { target in
-            TargetEditor(model: model, target: target)
-        }
-        // Detach on a target whose volume is mounted: offer to eject rather
-        // than refuse or rip. A mounted volume can have live writers — a
-        // running VM, most likely. If one still has files open, the eject is
-        // refused and forcing it is a second question (`ForceEjectPrompt`).
-        .alert(item: $model.pendingDetach) { target in
-            Alert(
-                title: Text("Eject “\(target.displayName)”?"),
-                message: Text(String(localized: "Its volume is still mounted. Detaching will eject the volume first; anything still using files on it — a running virtual machine, an open document — should be shut down before continuing.")),
-                primaryButton: .default(Text(String(localized: "Eject and Detach"))) {
-                    Task { await model.detach(target, ejectingMounted: true) }
-                },
-                secondaryButton: .cancel())
-        }
-    }
-
-    /// One protocol's group. Both are always shown, empty or not: each one's
-    /// + is the way to add that protocol, and "NVMe/TCP is over here" is
-    /// worth saying to someone who has only ever added iSCSI.
-    private func section(_ kind: TargetKind, rows: [AppModel.Row]) -> some View {
-        Section(kind.title) {
-            if rows.isEmpty {
-                Text("No \(kind.title) targets")
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 6)
-            }
-            ForEach(rows) { row in
-                TargetRow(row: row, model: model, isSelected: selection == row.id,
-                          edit: { editing = row.target },
-                          remove: { removing = row.target })
-                    .contentShape(Rectangle())
-                    .onTapGesture { selection = row.id }
-            }
-            addRemoveBar(kind, selected: rows.first { $0.id == selection })
-        }
-    }
-
-    /// Disks this app attached that no target accounts for any more: the
-    /// target was edited while attached, or removed. Shown only when there
-    /// are some, so they can be ejected — before, they stayed mounted with
-    /// nothing in the app that could reach them.
-    private func orphanSection(_ orphans: [Attachment]) -> some View {
-        Section {
-            ForEach(orphans) { orphan in
-                HStack(spacing: 10) {
-                    Image(systemName: "externaldrive.badge.questionmark")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color.orange.gradient,
-                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(AppModel.orphanTitle(orphan))
-                        Text(orphanSubtitle(orphan))
-                            .font(.callout).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer()
-                    if model.busy.contains(orphan.tag) {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button(String(localized: "Eject")) { Task { await model.detachOrphan(orphan) } }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-        } header: {
-            Text(String(localized: "Other Attached Disks"))
-        } footer: {
-            Text(String(localized: "Attached under a target's earlier address, name or LUN, or for a target that has since been removed."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    private func orphanSubtitle(_ orphan: Attachment) -> String {
-        guard let unit = orphan.mountSource.flatMap(AutoAttachRun.mountedUnit) else {
-            return orphan.hiddenPath
-        }
-        let what = orphan.volumePaths.isEmpty
-            ? "\(unit.name) \(unit.isNVMe ? String(localized: "namespace") : "LUN") \(unit.unit)"
-            : orphan.volumePaths.joined(separator: ", ")
-        return "\(what) — \(unit.portal)"
-    }
-
-    /// + and −, at the foot of the group as in System Settings. − removes the
-    /// selected row, after asking.
-    private func addRemoveBar(_ kind: TargetKind, selected: AppModel.Row?) -> some View {
-        HStack(spacing: 2) {
-            Button {
-                adding = kind
-            } label: {
-                Image(systemName: "plus").frame(width: 22, height: 18)
-            }
-            .disabled(!model.isReady)
-            // Explaining the disabled control beats leaving the user to guess
-            // why the only button on an empty screen does nothing.
-            .help(model.isReady ? String(localized: "Add an \(kind.title) target")
-                                : String(localized: "Finish setup before adding targets"))
-            .accessibilityLabel("Add \(kind.title) Target")
-
-            Divider().frame(height: 14)
-
-            Button {
-                removing = selected?.target
-            } label: {
-                Image(systemName: "minus").frame(width: 22, height: 18)
-            }
-            // Not mid-attach: `AppModel.delete` refuses then, and a button
-            // that does nothing when clicked is worse than a disabled one.
-            .disabled(selected == nil || selected?.isBusy == true)
-            .help(selected.map { String(localized: "Remove “\($0.target.displayName)”") }
-                  ?? String(localized: "Select a \(kind.title) target to remove it"))
-            .accessibilityLabel("Remove \(kind.title) Target")
-
-            Spacer()
-        }
-        .buttonStyle(.borderless)
-    }
-
-    /// Removing a mounted target ejects it first (`AppModel.delete`), so the
-    /// confirmation says so in the same words as Detach's; otherwise it says
-    /// what goes, which includes a stored CHAP secret.
-    private func removalMessage(for target: TargetRecord) -> String {
-        let mounted = model.rows.first { $0.id == target.id }?.attachment != nil
-        if mounted {
-            return String(localized: "Its volume is still mounted and will be ejected first; anything still using files on it — a running virtual machine, an open document — should be shut down before continuing.")
-        }
-        return target.chapUser == nil
-            ? String(localized: "Its settings are removed from this Mac. Nothing on the target changes.")
-            : String(localized: "Its settings and saved CHAP secret are removed from this Mac. Nothing on the target changes.")
-    }
-
-    /// With setup unfinished and nothing configured, two empty groups with
-    /// disabled + buttons would say nothing about why.
-    private var notReady: some View {
-        ContentUnavailableView {
-            Label(String(localized: "No Targets"), systemImage: "externaldrive.badge.plus")
-        } description: {
-            Text(String(localized: "Finish setup first — the background service and filesystem extension have to be running before a target can be attached."))
-        }
-    }
-}
-
-/// A target is marked "Attach at login" but the app will not be launched at
-/// login. A checked box that silently does nothing is the failure this exists
-/// to prevent. Styled like the menu's setup banner: something to do, not an
-/// error.
-private struct LoginItemBanner: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-            Text(text).font(.callout)
-            Spacer()
-            Button(buttonTitle, action: act)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.bar)
-    }
-
-    private var text: String {
-        if !LoginItem.canRegisterFromHere {
-            return String(localized: "Attach at login needs the app in /Applications.")
-        }
-        if model.loginItemStatus == .requiresApproval {
-            return String(localized: "Attach at login is turned off in System Settings.")
-        }
-        return String(localized: "iSCSI/NVMe/TCP Initiator is not set to open at login, so nothing will attach.")
-    }
-
-    private var buttonTitle: String {
-        if !LoginItem.canRegisterFromHere { return String(localized: "Show in Finder") }
-        if model.loginItemStatus == .requiresApproval { return String(localized: "Open Login Items…") }
-        return String(localized: "Turn On")
-    }
-
-    private func act() {
-        if !LoginItem.canRegisterFromHere {
-            Task { await InstallLocation().perform() }
-        } else if model.loginItemStatus == .requiresApproval {
-            SMAppService.openSystemSettingsLoginItems()
-        } else {
-            model.turnOnLoginItem()
-        }
-    }
-}
-
-private struct TargetRow: View {
-    let row: AppModel.Row
-    @ObservedObject var model: AppModel
-    let isSelected: Bool
-    let edit: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            // Coloured while attached and grey otherwise, as Network does for
-            // services; the dot below carries the finer state.
-            Image(systemName: "externaldrive.fill")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(row.isAttached ? AnyShapeStyle(Color.accentColor.gradient)
-                                           : AnyShapeStyle(Color.gray.gradient),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.target.displayName)
-                HStack(spacing: 5) {
-                    Circle().fill(status.color).frame(width: 7, height: 7)
-                    Text(subtitle)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .font(.callout)
-            }
-            .help(failure.map { [$0.message, $0.suggestion].compactMap { $0 }
-                .joined(separator: "\n\n") } ?? "")
-
-            Spacer()
-
-            if row.isBusy {
-                ProgressView().controlSize(.small)
-            } else if row.attachment != nil {
-                // Any layer up is something to detach: a blank LUN's raw
-                // device, or what a refused detach left listed.
-                if row.isAttached, row.volumePath != nil {
-                    Button(String(localized: "Reveal")) { model.reveal(row) }
-                        .buttonStyle(.link)
-                }
-                Button(String(localized: "Detach")) { Task { await model.detach(row.target) } }
-            } else {
-                Button(String(localized: "Attach")) { Task { await model.attach(row.target) } }
-                    .disabled(!model.isReady)
-            }
-
-            Button(action: edit) {
-                Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 16, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .help("Edit “\(row.target.displayName)”")
-            .accessibilityLabel("Edit \(row.target.displayName)")
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(isSelected ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : AnyShapeStyle(.clear),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .padding(.horizontal, -6)
-        .contextMenu {
-            Button(String(localized: "Edit…"), action: edit)
-            Button(String(localized: "Remove…"), role: .destructive, action: remove)
-                .disabled(row.isBusy)
-        }
-    }
-
-    /// Set only while the target is not attached: a warning about a volume
-    /// that is plainly mounted would be stale.
-    private var failure: PresentableError? {
-        row.isAttached ? nil : row.autoAttachFailure
-    }
-
-    /// The dot: green mounted, yellow connected but not mounted, red failed
-    /// at login, grey idle — Network's vocabulary, mapped onto ours.
-    private enum Status {
-        case on, partial, failed, off
-        var color: Color {
-            switch self {
-            case .on:      .green
-            case .partial: .yellow
-            case .failed:  .red
-            case .off:     .gray
-            }
-        }
-    }
-
-    private var status: Status {
-        if row.isAttached { return .on }
-        if failure != nil { return .failed }
-        if row.attachment != nil || row.session != nil { return .partial }
-        return .off
-    }
-
-    /// Says the most useful true thing available: where it is mounted if it is,
-    /// why it did not attach at login, its size if connected, and otherwise
-    /// where it lives.
-    private var subtitle: String {
-        if let path = row.volumePath { return path }
-        if let attachment = row.attachment, attachment.isRawDevice,
-           let node = attachment.rawDeviceNode {
-            return String(localized: "raw device \(node) — nothing mounted")
-        }
-        if let failure { return String(localized: "Could not attach at login — \(failure.message)") }
-        if let attachment = row.attachment, let device = attachment.device {
-            if let locked = attachment.lockedVolumes.first {
-                return String(localized: "connected as \(device) — “\(locked)” is encrypted and locked")
-            }
-            return attachment.isBlank == true
-                ? String(localized: "connected as \(device) — not formatted yet")
-                : String(localized: "connected as \(device) — no volume mounted")
-        }
-        if let bytes = row.session?.byteCount {
-            return "\(row.target.host) — "
-                 + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-        }
-        return "\(row.target.host):\(row.target.port) · \(row.target.isNVMe ? "NSID" : "LUN") \(row.target.lun)"
-    }
-}
-
-// MARK: - Editor
 
 struct TargetEditor: View {
     @ObservedObject var model: AppModel
@@ -480,6 +92,22 @@ struct TargetEditor: View {
         _localCacheGB = State(initialValue: (target?.localCacheBytes ?? 0) > 0 ? target?.localCacheGB : nil)
         _autoAttach = State(initialValue: target?.autoAttach ?? false)
         _attachAsRawDevice = State(initialValue: target?.attachAsRawDevice ?? false)
+    }
+
+    /// The server an offered target is saved under, for
+    /// `init(model:adopting:from:)`; nil otherwise.
+    private var adoptingFrom: ServerRecord?
+
+    /// Edit… on a target a server offers (`MainWindow.Sheet.adoptAndEdit`),
+    /// with `record` the unsaved one Attach would save
+    /// (`AppModel.record(adopting:from:asRawDevice:)`), the same for the
+    /// life of the sheet. As `existing`, its protocol stays the server's.
+    /// Save stores it under the server, which gives it the server's CHAP
+    /// user and secret when none is typed here, rather than as a target
+    /// added by hand.
+    init(model: AppModel, adopting record: TargetRecord, from server: ServerRecord) {
+        self.init(model: model, target: record)
+        adoptingFrom = server
     }
 
     /// The protocol is the name's prefix and nothing else: `nqn.` is
@@ -952,10 +580,14 @@ struct TargetEditor: View {
             attachAsRawDevice: attachAsRawDevice ? true : nil)
 
         LastPortal.remember(host: record.host, port: record.port, nvme: isNVMe)
+        // An offered target whose address was edited away from its server's
+        // is one added by hand: the daemon refuses it under that server.
+        let server = adoptingFrom.flatMap { ServerMembership.owns($0, record) ? $0 : nil }
         Task {
             await model.save(record,
                              secret: (isNVMe || chapSecret.isEmpty) ? nil : chapSecret,
-                             mutualSecret: (isNVMe || mutualChapSecret.isEmpty) ? nil : mutualChapSecret)
+                             mutualSecret: (isNVMe || mutualChapSecret.isEmpty) ? nil : mutualChapSecret,
+                             fromServer: server)
             dismiss()
         }
     }

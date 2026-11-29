@@ -52,7 +52,8 @@ public enum LockedAPFSVolumes {
         !containers(onDisk: disk, apfsList: plist).isEmpty
     }
 
-    private static func containers(onDisk disk: String, apfsList plist: Data) -> [[String: Any]] {
+    /// The containers in `diskutil apfs list -plist` stored on `disk`.
+    static func containers(onDisk disk: String, apfsList plist: Data) -> [[String: Any]] {
         guard let root = try? PropertyListSerialization.propertyList(from: plist, format: nil)
                 as? [String: Any],
               let containers = root["Containers"] as? [[String: Any]] else { return [] }

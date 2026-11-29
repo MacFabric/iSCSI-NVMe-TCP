@@ -240,6 +240,31 @@ struct TargetStoreTests {
         #expect(!text.lowercased().contains("secret"))
         #expect(!text.lowercased().contains("password"))
     }
+
+    @Test("rewriting a server's portal moves only that server's targets")
+    func rewritePortalMovesOnlyThatServersTargets() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+        func record(_ id: String, host: String) -> TargetRecord {
+            TargetRecord(id: id, displayName: id, host: host, port: 3260,
+                         targetIQN: "iqn.2026-08.me.herko:\(id)", lun: 0)
+        }
+        let store = TargetStore(url: url)
+        try await store.save(record("1", host: "a"))
+        try await store.save(record("2", host: "A"))
+        try await store.save(record("3", host: "b"))
+
+        let server = ServerRecord(id: "s", host: "a", port: 3260, isNVMe: false)
+        let moved = try await store.rewritePortal(of: server, toHost: "c", port: 3261)
+        #expect(moved.map(\.id) == ["1", "2"])
+
+        let all = await store.all()
+        #expect(all.map(\.id) == ["1", "2", "3"])
+        #expect(all[0].host == "c" && all[0].port == 3261)
+        #expect(all[1].host == "c" && all[1].port == 3261)
+        #expect(all[2].host == "b" && all[2].port == 3260)
+    }
 }
 
 /// Wire compatibility. The app and the daemon are separate binaries and can be

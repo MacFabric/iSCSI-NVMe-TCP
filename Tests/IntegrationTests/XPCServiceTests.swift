@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import Security
 import Testing
 @testable import iSCSIDaemon
 @testable import InitiatorShared
@@ -24,14 +25,17 @@ struct XPCServiceTests {
     private static let targetIQN = "iqn.2026-08.test.example:disk0"
 
     /// A daemon core backed by MockTarget over MemoryPipe, plus a TargetStore
-    /// in a fresh temp file so nothing leaks between tests.
+    /// in a fresh temp file so nothing leaks between tests. `unitClaimWait`
+    /// is how long a removal waits on a unit in use before refusing.
     private func makeCore(
         targetConfig: MockTargetConfig = MockTargetConfig(),
+        unitClaimWait: Duration = .seconds(10),
         tune: (inout TargetRecord) -> Void = { _ in }
     ) async throws -> (DaemonCore, HarnessBox, TargetStore, TargetRecord) {
         let disk = RAMDisk()
         let harnesses = HarnessBox()
-        let core = DaemonCore(initiatorName: "iqn.test:initiator") { _, _, _ in
+        let core = DaemonCore(initiatorName: "iqn.test:initiator",
+                              unitClaimWait: unitClaimWait) { _, _, _ in
             let (initiatorSide, targetSide) = MemoryPipe.pair()
             let target = MockTarget(config: targetConfig, disk: disk,
                                     transport: targetSide)
@@ -310,10 +314,9 @@ struct XPCServiceTests {
         #expect(!listed.contains { $0.id == fresh.id })
     }
 
-    // `removeAllData` is deliberately untested: it operates on the real
-    // /Library/Application Support path (uninstall must clear where the
-    // daemon actually keeps things), so an in-process test would need root
-    // or would delete the developer's own saved targets.
+    // `removeAllData` runs against a `ConfigurationRoot` in a temporary
+    // directory (below, and in UserConfigurationTests), never the real
+    // /Library/Application Support path.
 
     // MARK: - Discovery credential validation
     //
@@ -476,5 +479,566 @@ struct XPCServiceTests {
         // Wiring only: the rule (an .app reports its path, anything else nil)
         // is unit-tested in SetupAuditTests.
         #expect(info.bundlePath == DaemonPlacement.bundlePath(ofBundleAt: Bundle.main.bundleURL))
+    }
+
+    // MARK: - Servers
+    //
+    // A server is an address targets are discovered at, and a target belongs
+    // to one by `ServerMembership.owns` and nothing stored. Every test that
+    // reaches a secret swaps in the fake keychain first.
+
+    private func withFakeKeychain(_ body: (FakeKeychain) async throws -> Void) async rethrows {
+        let fake = FakeKeychain()
+        let previous = KeychainStore.backend
+        KeychainStore.backend = fake
+        defer { KeychainStore.backend = previous }
+        try await body(fake)
+    }
+
+    private func call(_ body: (@escaping (Data?, Error?) -> Void) -> Void) async -> (Data?, Error?) {
+        await withCheckedContinuation { c in body { c.resume(returning: ($0, $1)) } }
+    }
+
+    private func reply(_ body: (@escaping (Error?) -> Void) -> Void) async -> Error? {
+        await withCheckedContinuation { c in body { c.resume(returning: $0) } }
+    }
+
+    private func answer(_ body: (@escaping (Bool) -> Void) -> Void) async -> Bool {
+        await withCheckedContinuation { c in body { c.resume(returning: $0) } }
+    }
+
+    private func servers(_ service: ISCSIXPCService) async throws -> [ServerRecord] {
+        let (data, error) = await call { service.listServers(reply: $0) }
+        if let error { throw error }
+        return try JSONDecoder().decode([ServerRecord].self, from: try #require(data))
+    }
+
+    private func targets(_ service: ISCSIXPCService) async throws -> [TargetRecord] {
+        let (data, error) = await call { service.listTargets(reply: $0) }
+        if let error { throw error }
+        return try JSONDecoder().decode([TargetRecord].self, from: try #require(data))
+    }
+
+    private func save(_ server: ServerRecord, _ service: ISCSIXPCService) async throws
+        -> (ServerRecord?, Error?) {
+        let encoded = try JSONEncoder().encode(server)
+        let (data, error) = await call { service.saveServer(encoded, reply: $0) }
+        return (try data.map { try JSONDecoder().decode(ServerRecord.self, from: $0) }, error)
+    }
+
+    private func save(_ target: TargetRecord, fromServer id: String,
+                      _ service: ISCSIXPCService) async throws -> (TargetRecord?, Error?) {
+        let encoded = try JSONEncoder().encode(target)
+        let (data, error) = await call { service.saveTarget(encoded, fromServer: id, reply: $0) }
+        return (try data.map { try JSONDecoder().decode(TargetRecord.self, from: $0) }, error)
+    }
+
+    private func delete(_ server: ServerRecord, _ service: ISCSIXPCService) async throws -> Error? {
+        let encoded = try JSONEncoder().encode(server)
+        return await reply { service.deleteServerIfUnchanged(encoded, reply: $0) }
+    }
+
+    private func discover(_ id: String, _ service: ISCSIXPCService) async throws
+        -> ([DiscoveredTargetInfo]?, Error?) {
+        let (data, error) = await call { service.discoverServer(id: id, reply: $0) }
+        return (try data.map { try JSONDecoder().decode([DiscoveredTargetInfo].self, from: $0) }, error)
+    }
+
+    private func describe(_ error: Error?) -> String {
+        error.map { ($0 as NSError).localizedDescription } ?? "no error"
+    }
+
+    private func temporaryFile(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(name)
+    }
+
+    /// A second target on the server `makeCore` saved, at LUN 1.
+    private func secondUnit(of record: TargetRecord, in store: TargetStore) async throws -> TargetRecord {
+        var second = record
+        second.id = UUID().uuidString
+        second.displayName = "Mock LUN 1"
+        second.lun = 1
+        return try await store.save(second)
+    }
+
+    /// Two units, so one can be logged in while the other is free.
+    private var twoUnits: MockTargetConfig {
+        var config = MockTargetConfig()
+        config.luns = [0, 1]
+        return config
+    }
+
+    // The migration: the first listing after an update gives every saved
+    // address its server, and listing again finds it rather than minting another.
+    @Test func listServersCreatesOneServerPerSavedAddress() async throws {
+        let (core, harness, store, first) = try await makeCore()
+        defer { harness.cancelAll() }
+        let second = try await secondUnit(of: first, in: store)
+        let service = ISCSIXPCService(core: core, targets: store)
+
+        let listed = try await servers(service)
+        #expect(listed.count == 1)
+        let server = try #require(listed.first)
+        #expect(ServerMembership.owns(server, first))
+        #expect(ServerMembership.owns(server, second))
+        #expect(try await servers(service).map(\.id) == [server.id])
+    }
+
+    @Test func savingATargetAtANewAddressCreatesItsServer() async throws {
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let serverStore = ServerStore(url: temporaryFile("servers.json"))
+        let service = ISCSIXPCService(core: core, targets: store, servers: serverStore)
+        let elsewhere = TargetRecord(id: UUID().uuidString, displayName: "Elsewhere",
+                                     host: "elsewhere", port: 3261,
+                                     targetIQN: "iqn.2026-08.test.example:disk1", lun: 0)
+
+        let (_, error) = await call {
+            service.saveTarget((try? JSONEncoder().encode(elsewhere)) ?? Data(), reply: $0)
+        }
+
+        #expect(error == nil)
+        // Read from the store, not through listServers, which would create it.
+        #expect(await serverStore.all().contains { ServerMembership.owns($0, elsewhere) })
+    }
+
+    @Test func discoverServerUsesTheStoredSecret() async throws {
+        try await withFakeKeychain { _ in
+            var config = MockTargetConfig()
+            config.requireChap = true
+            config.chapUser = "discovery-user"
+            config.chapSecret = "discovery-secret"
+            config.discoveryTargets = [(name: Self.targetIQN, addresses: ["mock:3260,1"])]
+            let (core, harness, store, _) = try await makeCore(targetConfig: config)
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+            } == nil)
+            #expect(await answer { service.hasServerCHAPSecret(serverID: server.id, reply: $0) })
+
+            let (found, error) = try await discover(server.id, service)
+            #expect(error == nil, Comment(rawValue: describe(error)))
+            #expect(found?.map(\.targetIQN) == [Self.targetIQN])
+
+            // A user with no secret is refused here, not sent unauthenticated.
+            #expect(await reply { service.deleteServerCHAPSecret(serverID: server.id, reply: $0) } == nil)
+            #expect(await !answer { service.hasServerCHAPSecret(serverID: server.id, reply: $0) })
+            let (none, refused) = try await discover(server.id, service)
+            #expect(none == nil)
+            #expect(describe(refused).contains("no CHAP secret"), Comment(rawValue: describe(refused)))
+        }
+    }
+
+    /// Uninstall finds server secrets through the list, so a secret filed
+    /// under an id no server has would outlive it.
+    @Test func aServerSecretIsRefusedForAnUnknownServer() async throws {
+        let fake = FakeKeychain()
+        let previous = KeychainStore.backend
+        KeychainStore.backend = fake
+        defer { KeychainStore.backend = previous }
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let service = ISCSIXPCService(core: core, targets: store)
+
+        let error = await reply {
+            service.setServerCHAPSecret(serverID: "no-such-server", secret: "discovery-secret",
+                                        reply: $0)
+        }
+
+        #expect(describe(error).contains("no longer saved"), Comment(rawValue: describe(error)))
+        #expect(fake.count == 0)
+    }
+
+    @Test func discoverServerRejectsAnUnknownID() async throws {
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let service = ISCSIXPCService(core: core, targets: store)
+        let (found, error) = try await discover("no-such-server", service)
+        #expect(found == nil)
+        #expect(describe(error).contains("no longer saved"), Comment(rawValue: describe(error)))
+    }
+
+    @Test func saveTargetFromServerCopiesTheSecret() async throws {
+        try await withFakeKeychain { _ in
+            var config = twoUnits
+            config.requireChap = true
+            config.chapUser = "chap-user"
+            config.chapSecret = "chap-secret-long"
+            let (core, harness, store, _) = try await makeCore(targetConfig: config)
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "chap-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "chap-secret-long", reply: $0)
+            } == nil)
+
+            let offered = TargetRecord(id: UUID().uuidString, displayName: "Adopted",
+                                       host: "mock", port: 3260, targetIQN: Self.targetIQN, lun: 1)
+            let (stored, error) = try await save(offered, fromServer: server.id, service)
+
+            #expect(error == nil, Comment(rawValue: describe(error)))
+            let adopted = try #require(stored)
+            #expect(adopted.chapUser == "chap-user")
+            #expect(try await targets(service).first { $0.id == adopted.id }?.chapUser == "chap-user")
+            #expect(await answer { service.hasCHAPSecret(targetID: adopted.id, reply: $0) })
+            _ = try await login(service, lun: 1)
+        }
+    }
+
+    @Test func saveTargetFromServerLeavesTheRecordsOwnCHAPUserAlone() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, _) = try await makeCore(targetConfig: twoUnits)
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+            } == nil)
+
+            var offered = TargetRecord(id: UUID().uuidString, displayName: "Own",
+                                       host: "mock", port: 3260, targetIQN: Self.targetIQN, lun: 1)
+            offered.chapUser = "its-own-user"
+            let (stored, error) = try await save(offered, fromServer: server.id, service)
+
+            #expect(error == nil, Comment(rawValue: describe(error)))
+            #expect(stored?.chapUser == "its-own-user")
+            #expect(await !answer { service.hasCHAPSecret(targetID: offered.id, reply: $0) })
+        }
+    }
+
+    @Test func saveTargetFromServerRefusesATargetTheServerDoesNotOwn() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, _) = try await makeCore()
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            let server = try #require(try await servers(service).first)
+            let before = try await targets(service)
+
+            let elsewhere = TargetRecord(id: UUID().uuidString, displayName: "Elsewhere",
+                                         host: "elsewhere", port: 3260,
+                                         targetIQN: Self.targetIQN, lun: 0)
+            let otherProtocol = TargetRecord(id: UUID().uuidString, displayName: "NVMe",
+                                             host: "mock", port: 3260,
+                                             targetIQN: "nqn.2026-08.test.example:disk0", lun: 1)
+            for (record, serverID) in [(elsewhere, server.id), (otherProtocol, server.id),
+                                       (before[0], "no-such-server")] {
+                let (stored, error) = try await save(record, fromServer: serverID, service)
+                #expect(stored == nil)
+                #expect(error != nil, "\(record.displayName) under \(serverID) must be refused")
+            }
+            #expect(try await targets(service) == before)
+        }
+    }
+
+    // Two servers become one only by removing one; an edit that would fuse
+    // them silently would leave one of their discovery secrets under an id
+    // nothing names.
+    @Test func editingAServerOntoAnotherIsRefused() async throws {
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let elsewhere = try await store.save(TargetRecord(
+            id: UUID().uuidString, displayName: "Elsewhere", host: "elsewhere", port: 3260,
+            targetIQN: "iqn.2026-08.test.example:disk1", lun: 0))
+        let service = ISCSIXPCService(core: core, targets: store)
+        let before = try await servers(service)
+        let targetsBefore = try await targets(service)
+        #expect(before.count == 2)
+
+        var moving = try #require(before.first { ServerMembership.owns($0, elsewhere) })
+        moving.host = "MOCK"
+        let (stored, error) = try await save(moving, service)
+
+        #expect(stored == nil)
+        #expect(describe(error).contains("already"), Comment(rawValue: describe(error)))
+        #expect(try await servers(service) == before)
+        #expect(try await targets(service) == targetsBefore)
+    }
+
+    /// Not an edit: a new record at a saved address is that server.
+    @Test func aNewServerAtASavedAddressTakesTheSavedID() async throws {
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let service = ISCSIXPCService(core: core, targets: store)
+        let existing = try #require(try await servers(service).first)
+
+        let (stored, error) = try await save(ServerRecord(id: UUID().uuidString, displayName: "Named",
+                                                          host: "MOCK", port: 3260, isNVMe: false),
+                                             service)
+
+        #expect(error == nil, Comment(rawValue: describe(error)))
+        #expect(stored?.id == existing.id)
+        #expect(try await servers(service).map(\.displayName) == ["Named"])
+    }
+
+    @Test func movingAServerMovesItsTargets() async throws {
+        let (core, harness, store, first) = try await makeCore(targetConfig: twoUnits)
+        defer { harness.cancelAll() }
+        let second = try await secondUnit(of: first, in: store)
+        let service = ISCSIXPCService(core: core, targets: store)
+        var server = try #require(try await servers(service).first)
+
+        server.port = 3270
+        let (moved, error) = try await save(server, service)
+
+        #expect(error == nil, Comment(rawValue: describe(error)))
+        #expect(moved == server)
+        let listed = try await targets(service)
+        #expect(Set(listed.map(\.id)) == [first.id, second.id], "ids, and so secrets, are kept")
+        #expect(listed.allSatisfy { $0.host == "mock" && $0.port == 3270 })
+        #expect(try await servers(service) == [server])
+    }
+
+    /// The core reserves a unit, not a record, so two records naming one unit
+    /// (the IQN compares without case there) are one reservation. Taking it
+    /// twice would wait on itself and refuse the move as "in use".
+    @Test func movingAServerWhoseTargetsShareAUnitDoesNotWaitOnItself() async throws {
+        let (core, harness, store, first) = try await makeCore(unitClaimWait: .milliseconds(300))
+        defer { harness.cancelAll() }
+        var twin = first
+        twin.id = UUID().uuidString
+        twin.targetIQN = Self.targetIQN.uppercased()
+        try await store.save(twin)
+        let service = ISCSIXPCService(core: core, targets: store)
+        var server = try #require(try await servers(service).first)
+
+        server.port = 3270
+        let (_, error) = try await save(server, service)
+
+        #expect(error == nil, Comment(rawValue: describe(error)))
+        #expect(try await targets(service).map(\.port) == [3270, 3270])
+    }
+
+    @Test func movingAServerIsRefusedWhileATargetIsLoggedIn() async throws {
+        let (core, harness, store, first) = try await makeCore(targetConfig: twoUnits,
+                                                                unitClaimWait: .milliseconds(300))
+        defer { harness.cancelAll() }
+        _ = try await secondUnit(of: first, in: store)
+        let service = ISCSIXPCService(core: core, targets: store)
+        let before = try await servers(service)
+        let targetsBefore = try await targets(service)
+        // LUN 1 is reserved after LUN 0, so the refusal comes with LUN 0 held.
+        let handle = try await login(service, lun: 1)
+
+        var server = try #require(before.first)
+        server.port = 3270
+        let (stored, error) = try await save(server, service)
+
+        #expect(stored == nil)
+        #expect(describe(error).contains("in use"), Comment(rawValue: describe(error)))
+        #expect(try await targets(service) == targetsBefore)
+        #expect(try await servers(service) == before)
+        // LUN 0's reservation went with the refusal: it can be attached now.
+        let other = try await login(service, lun: 0)
+        for session in [handle, other] {
+            #expect(await reply { service.logout(session: session, reply: $0) } == nil)
+        }
+        let (_, retried) = try await save(server, service)
+        #expect(retried == nil, Comment(rawValue: describe(retried)))
+    }
+
+    @Test func deletingAServerDeletesItsTargetsAndSecrets() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, first) = try await makeCore(targetConfig: twoUnits)
+            defer { harness.cancelAll() }
+            let second = try await secondUnit(of: first, in: store)
+            let elsewhere = try await store.save(TargetRecord(
+                id: UUID().uuidString, displayName: "Elsewhere", host: "elsewhere", port: 3260,
+                targetIQN: "iqn.2026-08.test.example:disk1", lun: 0))
+            let service = ISCSIXPCService(core: core, targets: store)
+            for target in [first, second, elsewhere] {
+                #expect(await reply {
+                    service.setCHAPSecret(targetID: target.id, secret: "secret-of-\(target.id)", reply: $0)
+                } == nil)
+            }
+            var server = try #require(try await servers(service).first { ServerMembership.owns($0, first) })
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+            } == nil)
+
+            let error = try await delete(server, service)
+
+            #expect(error == nil, Comment(rawValue: describe(error)))
+            #expect(try await targets(service).map(\.id) == [elsewhere.id])
+            for target in [first, second] {
+                #expect(await !answer { service.hasCHAPSecret(targetID: target.id, reply: $0) })
+            }
+            #expect(await answer { service.hasCHAPSecret(targetID: elsewhere.id, reply: $0) })
+            #expect(await !answer { service.hasServerCHAPSecret(serverID: server.id, reply: $0) })
+            #expect(try await !servers(service).contains { $0.id == server.id })
+        }
+    }
+
+    @Test func deletingAServerIsRefusedWhileATargetIsLoggedIn() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, first) = try await makeCore(targetConfig: twoUnits,
+                                                                    unitClaimWait: .milliseconds(300))
+            defer { harness.cancelAll() }
+            let second = try await secondUnit(of: first, in: store)
+            let service = ISCSIXPCService(core: core, targets: store)
+            for target in [first, second] {
+                #expect(await reply {
+                    service.setCHAPSecret(targetID: target.id, secret: "secret-of-\(target.id)", reply: $0)
+                } == nil)
+            }
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+            } == nil)
+            let targetsBefore = try await targets(service)
+            let handle = try await login(service, lun: 1)
+
+            let error = try await delete(server, service)
+
+            #expect(describe(error).contains("in use"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == targetsBefore)
+            for target in [first, second] {
+                #expect(await answer { service.hasCHAPSecret(targetID: target.id, reply: $0) })
+            }
+            #expect(await answer { service.hasServerCHAPSecret(serverID: server.id, reply: $0) })
+            #expect(try await servers(service) == [server])
+            let other = try await login(service, lun: 0)
+            for session in [handle, other] {
+                #expect(await reply { service.logout(session: session, reply: $0) } == nil)
+            }
+        }
+    }
+
+    /// A delete waits for the server's targets to be free, and the server
+    /// can be edited meanwhile without moving. Then nothing may go: deleting
+    /// the targets and their secrets and only then finding the server
+    /// changed is an irreversible partial delete reported as "changed".
+    @Test func deletingAServerEditedWhileItWaitsDeletesNothing() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, first) = try await makeCore()
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            #expect(await reply {
+                service.setCHAPSecret(targetID: first.id, secret: "secret-of-first", reply: $0)
+            } == nil)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+            } == nil)
+            let targetsBefore = try await targets(service)
+            // Held, so the delete waits on LUN 0 (up to `unitClaimWait`, 10 s).
+            let handle = try await login(service, lun: 0)
+
+            let encoded = try JSONEncoder().encode(server)
+            let deletion = Task { await self.reply { service.deleteServerIfUnchanged(encoded, reply: $0) } }
+            // Past its first check, and waiting.
+            try await Task.sleep(for: .milliseconds(500))
+            var renamed = server
+            renamed.displayName = "Renamed meanwhile"
+            let (_, renameError) = try await save(renamed, service)
+            #expect(renameError == nil, Comment(rawValue: describe(renameError)))
+            #expect(await reply { service.logout(session: handle, reply: $0) } == nil)
+            let error = await deletion.value
+
+            #expect(describe(error).contains("changed"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == targetsBefore)
+            #expect(await answer { service.hasCHAPSecret(targetID: first.id, reply: $0) })
+            #expect(await answer { service.hasServerCHAPSecret(serverID: server.id, reply: $0) })
+            #expect(try await servers(service) == [renamed])
+        }
+    }
+
+    /// The protocol is part of what a server is: flipping it would leave
+    /// its targets owned by nothing, and an address change with it would
+    /// move them under a server of the other protocol.
+    @Test func aSavedServersProtocolCannotChange() async throws {
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let service = ISCSIXPCService(core: core, targets: store)
+        let before = try await servers(service)
+        let targetsBefore = try await targets(service)
+        let original = try #require(before.first)
+
+        var flipped = original
+        flipped.isNVMe = true
+        var flippedAndMoved = flipped
+        flippedAndMoved.port = 4420
+        for edit in [flipped, flippedAndMoved] {
+            let (stored, error) = try await save(edit, service)
+
+            #expect(stored == nil)
+            #expect(describe(error).contains("protocol"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == targetsBefore)
+            #expect(try await servers(service) == before)
+        }
+    }
+
+    /// The server names a discovery user and its secret is missing: the
+    /// target is not saved naming a user it has no secret for.
+    @Test func saveTargetFromServerWithoutItsSecretSavesNothing() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, _) = try await makeCore(targetConfig: twoUnits)
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            let before = try await targets(service)
+
+            let offered = TargetRecord(id: UUID().uuidString, displayName: "Adopted",
+                                       host: "mock", port: 3260, targetIQN: Self.targetIQN, lun: 1)
+            let (stored, error) = try await save(offered, fromServer: server.id, service)
+
+            #expect(stored == nil)
+            #expect(describe(error).contains("no CHAP secret"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == before)
+            #expect(await !answer { service.hasCHAPSecret(targetID: offered.id, reply: $0) })
+        }
+    }
+
+    /// Uninstall: a server's secret goes with it, and while the keychain
+    /// refuses one, the list that names it stays so the call can be repeated.
+    @Test func removeAllDataRemovesServersAndTheirSecrets() async throws {
+        let fake = FakeKeychain()
+        let previous = KeychainStore.backend
+        KeychainStore.backend = fake
+        defer { KeychainStore.backend = previous }
+        let root = ConfigurationRoot(url: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true))
+        let account = root.account(testOwner)
+        let core = DaemonCore(initiatorName: "iqn.test:initiator") { _, _, _ in
+            throw TransportError.connectFailed("no target in this test")
+        }
+        let service = ISCSIXPCService(core: core, account: account,
+                                      adoption: LegacyConfigurationAdoption(root: root))
+        let server = try #require(try await save(ServerRecord(
+            id: UUID().uuidString, host: "nas.local", port: 3260, isNVMe: false,
+            chapUser: "discovery-user"), service).0)
+        #expect(await reply {
+            service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+        } == nil)
+
+        fake.removeStatus = errSecAuthFailed
+        let refused = await reply { service.removeAllData(reply: $0) }
+        #expect(refused != nil)
+        #expect(FileManager.default.fileExists(atPath: account.serversURL.path))
+        #expect(try await servers(service) == [server])
+
+        fake.removeStatus = nil
+        let error = await reply { service.removeAllData(reply: $0) }
+        #expect(error == nil, Comment(rawValue: describe(error)))
+        #expect(!FileManager.default.fileExists(atPath: account.directory.path))
+        #expect(try KeychainStore.serverSecret(for: server.id, owner: testOwner) == nil)
+        #expect(try await servers(service).isEmpty)
     }
 }

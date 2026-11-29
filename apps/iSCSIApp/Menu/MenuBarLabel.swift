@@ -13,6 +13,12 @@
 //  evaluated while the app is in the background, so the end of an
 //  attach-at-login run also opens the window by URL (`MainWindowURL`).
 //
+//  Settings is opened here too, on its Setup tab, for the same reason
+//  (`AppModel.wantsSetup`): the menu bar's "Finish setting up" can be
+//  clicked with no window open. Setup opening by itself is the main
+//  window's, not this label's (`MainWindow`, `SetupAutoOpen`): a window
+//  shown by URL is shown without this label running.
+//
 
 import AppKit
 import InitiatorShared
@@ -23,18 +29,42 @@ import SwiftUI
 struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         // The icon carries the state: a filled drive when something is
-        // mounted, a warning when setup has something to address or a marked
-        // target did not attach at login. For most users on most days this is the only
-        // part of the app they look at.
+        // attached — mounted or not, since its volumes can all be unmounted
+        // with the disk still there — a warning when setup has something to
+        // address or a marked target did not attach at login. For most users
+        // on most days this is the only part of the app they look at.
         Image(systemName: symbol)
             .onChange(of: model.wantsMainWindow, initial: true) { _, wants in
                 guard wants else { return }
                 model.wantsMainWindow = false
+                let takesFocus = model.mainWindowTakesFocus
+                model.mainWindowTakesFocus = false
+                DockIcon.prepareForWindow()
                 openWindow(id: "main")
-                NSApp.activate()
+                // A launch by hand has to insist. The app starts as a
+                // UIElement (LSUIElement, see DockIcon), and LaunchServices
+                // brings an app to the front at launch only if it starts as
+                // an ordinary one: on 59.8 a launch from the Dock tile, and
+                // one from `open` over SSH with the icon on or off, left the
+                // window behind Finder's menus, where Calculator launched the
+                // same way came to the front. The polite `activate()` waits
+                // for the front app to yield, and nothing had.
+                if takesFocus {
+                    NSApp.activate(ignoringOtherApps: true)
+                } else {
+                    NSApp.activate()
+                }
+            }
+            .onChange(of: model.wantsSetup, initial: true) { _, wants in
+                guard wants else { return }
+                model.wantsSetup = false
+                // A click from the menu bar's drop-down, which comes while
+                // another app is in front.
+                SettingsTab.openSetup(with: openSettings, takingFocus: true)
             }
     }
 
@@ -44,7 +74,7 @@ struct MenuBarLabel: View {
         if model.setup.needsAttention || !model.autoAttachFailures.isEmpty {
             return "externaldrive.badge.exclamationmark"
         }
-        return model.attachments.attachments.contains(where: \.isFullyAttached)
+        return model.attachments.attachments.contains(where: \.isAttached)
             ? "externaldrive.fill.badge.checkmark"
             : "externaldrive"
     }

@@ -139,6 +139,15 @@ final class FakeDaemon: NSObject, ISCSIDaemonProtocol, @unchecked Sendable {
                    chapUser: String?, chapSecret: String?,
                    interfaceName: String?, interfaceFallback: Bool,
                    reply: @escaping (Data?, Error?) -> Void) { reply(nil, nil) }
+    func listServers(reply: @escaping (Data?, Error?) -> Void) { reply(nil, nil) }
+    func saveServer(_ record: Data, reply: @escaping (Data?, Error?) -> Void) { reply(nil, nil) }
+    func deleteServerIfUnchanged(_ record: Data, reply: @escaping (Error?) -> Void) { reply(nil) }
+    func setServerCHAPSecret(serverID: String, secret: String, reply: @escaping (Error?) -> Void) { reply(nil) }
+    func deleteServerCHAPSecret(serverID: String, reply: @escaping (Error?) -> Void) { reply(nil) }
+    func hasServerCHAPSecret(serverID: String, reply: @escaping (Bool) -> Void) { reply(false) }
+    func discoverServer(id: String, reply: @escaping (Data?, Error?) -> Void) { reply(nil, nil) }
+    func saveTarget(_ record: Data, fromServer serverID: String,
+                    reply: @escaping (Data?, Error?) -> Void) { reply(nil, nil) }
 }
 
 @Suite("Volume data path")

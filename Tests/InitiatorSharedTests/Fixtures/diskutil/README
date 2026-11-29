@@ -1,0 +1,74 @@
+diskutil's answers for scratch disk images, for DiskVolumesTests.
+
+Captured 2026-11-28 on macOS 27.2.1 (26B131), Apple Silicon. Each case is a
+pair: `<case>.list.plist` is `diskutil list -plist`, `<case>.apfs.plist` is
+`diskutil apfs list -plist`, both run right after the case's last command:
+
+    diskutil list -plist      > list.plist
+    diskutil apfs list -plist > apfs.plist
+
+Trimmed to the scratch disk's own entries, and nothing else changed: in the
+list, `AllDisksAndPartitions`, `AllDisks` and `WholeDisks` keep only disk20
+(and disk21, its APFS container, where there is one), and `VolumesFromDisks`
+keeps only the names of its mounted volumes; in the APFS listing,
+`Containers` keeps only disk21. Every key those entries have is as captured.
+The scratch disk was disk20 every time.
+
+blank — a disk with nothing on it, no partition map:
+
+    hdiutil create -size 300m -layout NONE blank.dmg
+    hdiutil attach -nomount blank.dmg
+
+apfs-multi — GPT with EFI (disk20s1) and an APFS physical store (disk20s2),
+its container disk21, volume One mounted and volume Two not:
+
+    hdiutil create -size 4g -type SPARSE -layout NONE multi
+    hdiutil attach -nomount multi.sparseimage
+    diskutil eraseDisk APFS One GPT disk20
+    diskutil apfs addVolume disk21 APFS Two
+    diskutil unmount disk21s2
+
+  4 GB, because smaller ones did not give this shape: a 300 MB container
+  refused a second volume (-69493, "You can't add any more APFS Volumes to
+  its APFS Container"; APFS caps the volume count by container size), and
+  eraseDisk wrote no EFI partition at 300 MB or at 2 GiB.
+
+apfs-locked — apfs-multi, then an encrypted volume, locked (disk21s3):
+
+    diskutil apfs addVolume disk21 APFS Locked -passphrase <throwaway>
+    diskutil apfs lockVolume disk21s3
+
+apfs-roles — apfs-locked, then two volumes with system roles, unmounted:
+
+    diskutil apfs addVolume disk21 APFS Swap -role V -nomount   # Roles [VM]
+    diskutil apfs addVolume disk21 APFS Boot -role B -nomount   # Roles [Preboot]
+
+gpt-hfs — GPT with one HFS+ partition, not mounted:
+
+    hdiutil create -size 300m -layout GPTSPUD -fs HFS+ -volname Mac hfs.dmg
+    hdiutil attach -nomount hfs.dmg
+
+gpt-exfat — GPT with one ExFAT partition, mounted:
+
+    hdiutil create -size 300m -layout GPTSPUD -fs ExFAT -volname Plain plain.dmg
+    hdiutil attach -nomount plain.dmg
+    diskutil mount disk20s1
+
+whole-hfs — an HFS+ file system on the whole disk, no partition map, mounted:
+
+    hdiutil create -size 100m -layout NONE -fs HFS+ -volname Whole whole.dmg
+    hdiutil attach -nomount whole.dmg
+    diskutil mount disk20
+
+What the captures say, which the parser depends on:
+
+- Neither listing names a file system. A partition's `Content` is its
+  partition type (`EFI`, `Apple_APFS`, `Apple_HFS`, `Microsoft Basic Data`,
+  which FAT, ExFAT and NTFS all use), and a whole-disk file system's
+  `Content` is "".
+- `MountPoint` is only in `diskutil list`; `Locked` and `Roles` are only in
+  the APFS listing.
+- `VolumeName` and `VolumeUUID` stay while a volume is unmounted, and a
+  locked APFS volume's `VolumeName` is still there. The whole-disk file
+  system has no `VolumeUUID`; the EFI partition has both.
+- An APFS volume's `Size` in `diskutil list` is its container's capacity.

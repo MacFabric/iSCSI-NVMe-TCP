@@ -660,8 +660,9 @@ Built and unit-tested; the binding mechanism was measured on the dev host
   noticed 13 s in, recovery attempt 1/5, attempt 2/5 at its 10 s deadline,
   `en2` back, `connected via en2` and `recovered` 2 s later; the volume stayed
   mounted and a file written afterwards read back identical. Prefer's fallback
-  and the Sessions window's fallback line are still unrun: that VM's other
-  network has no route to the NAS.
+  and the fallback line in the Interface row (the Sessions screen's until build
+  60, now in the Connection group of a target's detail) are still unrun: that
+  VM's other network has no route to the NAS.
 - **IPv6.** Names are resolved before binding and the family follows what the
   interface holds, but nobody has an IPv6 portal to try it on.
 - **No migration back.** A prefer-mode session that fell back stays on its path
@@ -1381,6 +1382,33 @@ the refusal.
 app's plain eject: `tearDown` runs `umount` once and stops at `.inUse` on this
 same refusal, so a stalled target probably needs Force Eject there.
 
+## 18a. A refused Detach can still end in a forced one (build 60, 2026-11-28)
+
+When the user's Detach is refused, the app asks Force Eject?, and Cancel must
+leave everything as it is (item 9, "Detach offers to eject"). Since build 60
+any Detach the user starts cancels the eject handler's pending second look, so
+that look can no longer force afterwards. One path is left. The Detach's own
+`diskutil unmountDisk` posts an unmount notification, and its handler asks
+`hdiutil` whether the image is still listed. If that answer comes back after
+the Detach has already ended in a refusal, and the image is gone, the handler
+does what it does for a Finder eject: takes the layers beneath down, and
+forces them, since nothing of the disk is mounted any more. The user's Cancel
+is overridden.
+
+The likeliest shape is this item's: the disk goes, the FSKit volume beneath
+refuses for seconds, and the question comes up. What a force cuts there is
+whatever holds that FSKit volume (`mds`, above), never a file on the disk,
+whose volumes are all unmounted by then. The handler has to outlast the
+whole Detach, and an in-flight count already covers a handler that resumes
+while the Detach is still running. It predates build 60, when every unmount
+ran a detach that could force.
+
+**Fix, if it is ever seen:** remember for a few seconds that a Detach of
+that tag ended refused, and let a handler that resumes after it refresh the
+list instead of detaching. **What to look for:** a "forcing the layers beneath
+it" line after a Cancel at Force Eject (`docs/test-playbook.md`, the Disk
+Utility-style window, check 16).
+
 ## 19. `hdiutil` is deprecated for attach and detach on macOS 27 (2026-11-05)
 
 On 27.2, `hdiutil attach -nomount` and `hdiutil detach` print a warning naming
@@ -1717,7 +1745,8 @@ and the simulator, which has no log device, reproduces it.
   better given the raw device of an attached disk with no volume on it than
   an image file on an attached volume (shown above with QEMU and the
   framework; a target can now be attached that way, with nothing mounted
-  whatever it holds: Discover's "Add as a Raw Device", or the editor's
+  whatever it holds: an offered target's "Attach as a Raw Device", in the
+  sidebar's context menu since build 60, or the editor's
   "Attach as a raw device"), and, once
   each has been tried with a guest, that an image file is better kept on
   ExFAT than on APFS and that a hypervisor started with `taskpolicy -d
@@ -1786,6 +1815,90 @@ handler ignores it. `diskutil eraseDisk JHFS+` on one, app running,
 finished and mounted the new volume; unmounting that left the disk and its
 FSKit mount up, with nothing logged; and a Detach and Attach in the app
 brought it back as a raw device with the HFS+ volume unmounted.
+
+Since build 60 the handler no longer acts on the unmount alone: it detaches
+only once `hdiutil` stops listing the image (item 22a). An erase that keeps
+the disk attached should therefore be left alone. Not yet run.
+
+## 22a. What Finder's eject does to one volume of a several-volume disk (build 60, 2026-11-28)
+
+Since build 60 a volume going away detaches nothing by itself. On an unmount
+notification the app asks `hdiutil` whether the disk image is still listed,
+and if it is, asks again 1 s and 3 s after the notification. Gone takes the
+FSKit mount and the session down, as a Finder eject always did; still there
+changes only the volume list (CLAUDE.md, "Attached means the device
+exists"). For a disk image with one volume, Finder's eject is known to eject
+the disk. For one with several nobody has looked: Finder may unmount just
+that volume, offer to eject them all, or eject the disk.
+
+The rule gives a sensible result each way: the disk stays with one volume
+gray, or it goes and takes the session with it. The wrong case would be
+Finder unmounting every volume while `hdiutil` keeps listing the image past
+the 3 s look. The session would then stay up until a Detach. Nothing is
+lost, but 0.11 would have taken it down.
+
+**How to test.** `docs/test-playbook.md`, the Disk Utility-style window,
+checks 10 and 11: eject a one-volume disk, then one volume of a disk with
+two, and read which path the `attach` log took. Close this item with what
+Finder did.
+
+## 23. A daemon updated while the app runs, whose first server list fails (build 60, 2026-11-28)
+
+Against a daemon older than build 60 the app groups the saved targets into
+servers itself, read-only, under ids of its own (`iscsi://host:port`,
+`ServerMembership.localGrouping`). When Setup reinstalls the daemon with the
+app running, the next refresh finds the new build and treats servers as
+editable. If that first `listServers` then fails, the failed list keeps the
+servers listed before, as a failed list should, and those are the locally
+grouped ones. They now look editable. Asking one fails with "unknown server"
+until a list succeeds: the next refresh, ⌘R, or the window opened again.
+What an Edit Server sent under such an id does has not been traced.
+
+The cost is an error that reads wrong for as long as one refresh, and only
+after a reinstall and a failed read in a row. Left alone: telling these
+servers apart would mean remembering where each list came from, for a case
+nobody has seen.
+
+**Closed by the final review's fix wave (2026-11-28).** The locally grouped
+servers are no longer kept in the list server calls are made from:
+against an older daemon that list is empty, and the window draws the
+targets under display-only stand-ins (`ServerMembership.standIns`), which
+also cover any target a failed or older server list misses. A stand-in is
+never asked, edited or removed (`AppModel.isEditable`), and its detail says
+the background service did not list it. After a reinstall and a failed
+first list the stand-ins stay, read-only, until a list succeeds, and no
+call carries one of their ids.
+
+## 24. Use These Credentials replaces a working secret, and is offered where nothing is wrong (build 60, 2026-11-28)
+
+**Half settled, 2026-11-29, by the owner's ruling: it asks first.** The
+button is Use These Credentials… and an alert names the user the target
+will sign in as, says the saved secret is not kept, and says the two pairs
+often differ on purpose; Replace or Cancel. **Still open:** the offer itself
+stays on a target whose credentials differ from discovery's by design. Not
+run on a VM. What follows is the finding as first recorded.
+
+A target saved with another CHAP user than its server's discovery user
+shows a warning in its detail pane with Use These Credentials
+(`TargetWarningsView.credentialsOffer`). The button saves the target from
+its server, which gives it the server's user and has the daemon copy the
+server's discovery secret over the target's own (`saveTarget(_:fromServer:)`).
+Nothing asks first, and the secret it replaces is not kept: a target that
+was attaching with its own credentials stops attaching, and undoing it means
+typing the old secret again.
+
+The offer also stays for good where nothing is wrong. Discovery CHAP and
+target CHAP are configured apart on most targets, and a common TrueNAS setup
+uses one pair for discovery and another per target. Such a target is "saved
+with another CHAP user" permanently, and its pane carries a to-do that is
+not one.
+
+**Deferred to the owner** by the final review. What a fix would take: offer
+it only after an attach of the target failed authentication, or ask before
+replacing a saved secret, and say that the two pairs may differ on purpose.
+**What to look for:** `docs/test-playbook.md`, the Disk Utility-style window,
+check 24, with a target whose CHAP user differs from its server's on
+purpose.
 
 ## A note on method
 

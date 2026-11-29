@@ -4,8 +4,8 @@ import iSCSIKit
 import os
 
 /// One session's most recent connect outcome. Every connect updates it — the
-/// first and each recovery reconnect — so the Sessions window shows the path
-/// the session is on now, not the one it started on.
+/// first and each recovery reconnect — so the target's Connection group shows
+/// the path the session is on now, not the one it started on.
 final class ConnectedPathBox: Sendable {
     private let label: String
     private let state = OSAllocatedUnfairLock<ConnectedPath?>(initialState: nil)

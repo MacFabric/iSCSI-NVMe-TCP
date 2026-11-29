@@ -157,6 +157,11 @@ generated `appcast.xml`: a feed that names a file before the file exists is a
 failed download for everyone who checks in between. `docs/releasing.md` covers
 the eight repository secrets.
 
+For a test VM, `scripts/test-build.sh <N.k> [<commit>]` builds and notarizes
+on this Mac: `release.sh --app-only` in a private clone, in a sandbox that keeps
+the build from registering a second copy of the FSKit module here. It needs the
+`iSCSINotary` notary profile; `docs/releasing.md` has the rest.
+
 `scripts/release.sh --skip-notarize` exists for iterating on that script and
 nothing else. Its output must never be installed anywhere — macOS behaves
 differently around notarization, so an unnotarized build does not predict the
@@ -198,7 +203,10 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
 - **`InitiatorShared` is what the app, the daemon, the extension and
   `iscsictl` share that is not protocol**: the XPC protocol and models,
   `ISCSIError`, `MountpointTag`, the mount and attach helpers, auto-attach,
-  login-item policy, setup audit and the read cache.
+  login-item policy, setup audit and the read cache. Also the main window's
+  decisions as pure functions — `SidebarTree`, `ToolbarActions`,
+  `DiskVolumes`, `UnmountOutcome`, `SetupAutoOpen` — because the app target
+  has no tests and `swift test` reaches only the package.
 - **`iSCSIDaemon` is the daemon core as a library**; `iscsid` is a thin
   XPC/launchd launcher on top, so the interesting logic is testable.
 - **`iSCSIVolume` is the FSKit extension's data path without the FSKit** —
@@ -232,6 +240,41 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
   the first ordinary account to use the daemon. That runs per message, never in
   `shouldAcceptNewConnection`: the code-signing requirement is enforced per
   message, so an accepted peer is not yet a verified one.
+- **Servers are per account and in the daemon too.** `servers.json` sits
+  beside `targets.json` and is kept the same way (`ServerStore`). A server's
+  identity is (protocol, host compared without case, port), and
+  `ServerMembership` is the one rule for which server a target belongs to;
+  nothing on `TargetRecord` says so, which is why it gained no key. Every
+  saved target has a server: the daemon makes the missing ones when it lists
+  servers and when a target is saved at a new address, and that is the whole
+  migration from 0.11. The protocol is stored on the server, since one with no
+  targets has no name prefix to read it from. Discovery CHAP secrets are in a
+  keychain service of their own, `service(for:)` plus `.discovery`: target ids
+  are free text, so a prefix on the account name would leave a server's item
+  nameable by a target id. The app never holds one: `discoverServer(id:)`
+  resolves address, interface and secret in the daemon, and
+  `saveTarget(_:fromServer:)` copies the server's secret to the new target
+  there. `saveServer` refuses an edit onto another saved server's address
+  instead of merging them, which would leave one discovery secret under an id
+  nothing names, and any change of a saved server's protocol, which would
+  leave its targets owned by nothing. An edit that moves a server rewrites
+  its targets' host and port in the same turn, which changes their mount
+  points, so it is refused while any of them is logged in; removing a server
+  removes its targets and every secret, refused the same way, and refused
+  as changed when the server was edited while it waited for them. The app
+  sends no server call before `DaemonCapabilities.answersServers` holds
+  (`serversSinceBuild`, 60): asking a daemon a method it lacks drops the
+  connection and logs out every session. Against an older daemon it groups
+  the saved targets into servers itself, read-only
+  (`ServerMembership.standIns`, which also draws any target a failed server
+  list misses, so none is hidden). That read-only mode is a safety net and
+  normally unreachable: an older daemon is a version mismatch, which leaves
+  Setup's background-service step unsatisfied, and the app reads no targets
+  while setup is not ready, so the window shows no servers until Setup
+  updates the service. A server is asked what it offers when the
+  window opens, when one never asked is expanded, on Refresh and after its
+  settings are saved — never on a timer or on coming to the front, and the
+  answers stay in memory.
 - **CHAP secrets live in the System keychain, and must.** The data-protection
   keychain (`kSecUseDataProtectionKeychain`) is served by `secd`, a per-user
   agent; `iscsid` is a system-domain LaunchDaemon with no such service in its
@@ -249,14 +292,62 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
   `detach` do ship: they go through the daemon and `mount -F`, as the logged-in
   account and never root (`docs/iscsictl-nvme.md`). Setup offers a link at
   `/usr/local/bin/iscsictl` (`CommandLineTool`), its one optional step:
-  `isOptional` keeps it out of `isReady` and the "!". It goes through an
+  `isOptional` keeps it out of `isReady` and `needsAttention`, so out of the
+  window's Setup banner, the menu bar icon's warning and Setup opening by
+  itself. It goes through an
   administrator prompt and not the daemon, which would let any account change a
   system directory through root.
 - **Mutual CHAP is implemented but switched off** at `CHAP.mutualIsOffered`.
   The blocker is target-side; `docs/open-questions.md` item 3a has the evidence.
 - **The attach path is unprivileged and lives in the app, not the daemon.**
   `mount -F` resolves the FSKit module through the user's `fskit_agent`; a root
-  daemon's lookup goes to `fskitd`, which holds no third-party modules.
+  daemon's lookup goes to `fskitd`, which holds no third-party modules. Mount
+  and Unmount of one volume live there too, as the logged-in account:
+  `diskutil mount` (unlocking a locked APFS volume first with its saved
+  password, then the `noatime` remount) and `diskutil unmount`, never forced.
+- **Attached means the device exists** (`Attachment.isAttached`, a device
+  and nothing more). A disk with every volume unmounted is still attached, for
+  the sidebar, auto-attach, the update guard and the menu bar alike. Volumes
+  are read from `diskutil list -plist` and `apfs list -plist` (`DiskVolumes`),
+  following an APFS container to its synthesized disk; a listing that cannot
+  be read keeps the last list, since an empty one would say nothing is
+  mounted. **A volume going away detaches nothing by itself**: on an unmount
+  notification the app asks `hdiutil info -plist` whether the image is still
+  listed. Gone — a Finder eject of a disk image — takes the layers beneath it
+  down as before, forced case included; still there changes only the volume
+  list. Only a parsed answer that omits the image means gone: a probe that
+  failed, exited non-zero or printed nothing readable counts as still
+  attached, because a session kept by mistake is one Detach away and a disk
+  detached by mistake is not. Finder can unmount before `hdiutil` lets go, so
+  after an unmount that left the image listed the app looks again 1 s and
+  3 s after the notification — two probes, not a timer — and any Detach the
+  user starts cancels that look, so a refused Detach ends at the Force Eject
+  question, not at the look's automatic force (one narrower path to a force
+  remains: `docs/open-questions.md` item 18a). A disk that goes with no
+  notification to start that (every volume unmounted, then an eject in Disk
+  Utility or `hdiutil detach`), or after the last look, is caught by the
+  next `reconcile`, on return to the front (`UnnoticedEject`): only for an
+  attachment the list had a device for, when `hdiutil` answered without the
+  image and the device node is gone, never for a raw device or with an
+  attach, detach or other operation under way on it.
+- **The main window is Disk Utility's shape** (since build 60): servers,
+  targets and volumes in a sidebar outline, the selection's detail beside it,
+  Attach, Mount, Unmount and Detach in the toolbar. The views draw
+  `SidebarTree` and ask `ToolbarActions`, and every entry point — toolbar,
+  context menu, the sidebar's ⏏, the orphan pane — goes through that one
+  rule. **Setup readiness gates Attach alone**: Detach, Unmount and Mount stay
+  available while setup is not ready, because they are local and they are the
+  way out when setup is broken (the design said otherwise; `ToolbarActions`
+  records why it changed). **Mount on a saved target with no disk attaches
+  it**, since attaching mounts its volumes: one button does both, so it is
+  offered wherever Attach would mount something (not for a target saved as a
+  raw device, not for an offered row) and there it does wait on setup. Setup is a tab in Settings, and it opens by itself
+  when the main window appears with setup not ready. `MainWindow` decides
+  that, once per appearance (`SetupAutoOpen.Tracker`), because every way of
+  showing the window passes through it appearing — a launch, a Dock reopen,
+  the drop-down's item, the login run's URL — and a check that finishes after
+  the user closed Setup must not reopen it. The traffic chart is a floating
+  window of its own.
 - **A target can be attached as a raw device** (`TargetRecord.attachAsRawDevice`,
   optional like every key added since 0.3.9): `hdiutil attach -nomount`
   whatever the disk holds, always `hdiutil` and never DiskImages2, no unlock

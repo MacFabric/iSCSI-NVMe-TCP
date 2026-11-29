@@ -5,6 +5,9 @@
 #   scripts/release.sh --publish       …and create the GitHub release from it
 #   scripts/release.sh --skip-notarize signed DMG only — for iterating on THIS
 #                                      SCRIPT and nothing else.
+#   scripts/release.sh --app-only      the notarized, stapled app, zipped, and
+#                                      nothing after it: a test build. Run it
+#                                      through scripts/test-build.sh.
 #
 # appcast.xml is written if and only if --publish is passed, and a run without
 # it asserts at the end that the file is byte-identical to how it found it. The
@@ -49,16 +52,22 @@ REPO=$PWD
 NOTARY_PROFILE="${NOTARY_PROFILE:-iSCSINotary}"
 SKIP_NOTARIZE=0
 PUBLISH=0
+APP_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         --skip-notarize) SKIP_NOTARIZE=1 ;;
         --publish)       PUBLISH=1 ;;
+        --app-only)      APP_ONLY=1 ;;
         *) printf 'unknown option: %s\n' "$arg" >&2; exit 2 ;;
     esac
 done
 [ "$SKIP_NOTARIZE" -eq 1 ] && [ "$PUBLISH" -eq 1 ] && {
     echo "--publish and --skip-notarize are mutually exclusive: publishing an" >&2
     echo "unnotarized build would ship Gatekeeper failures to every downloader." >&2
+    exit 2
+}
+[ "$APP_ONLY" -eq 1 ] && [ "$PUBLISH" -eq 1 ] && {
+    echo "--publish and --app-only are mutually exclusive: a release is a DMG." >&2
     exit 2
 }
 
@@ -145,6 +154,7 @@ security find-identity -v -p codesigning 2>/dev/null \
 echo "  signing identity       Developer ID Application ($TEAM_ID)"
 
 for t in xcodegen create-dmg; do
+    [ "$APP_ONLY" -eq 1 ] && [ "$t" = create-dmg ] && continue
     command -v "$t" >/dev/null || die "$t not installed (brew install $t)"
 done
 
@@ -205,6 +215,20 @@ if [ -n "${ASC_KEY_PATH:-}" ]; then
     echo "  export signing         from installed profiles (no portal calls)"
 else
     EXPORT_AUTH=(-allowProvisioningUpdates ${XCODE_AUTH[@]+"${XCODE_AUTH[@]}"})
+fi
+
+# scripts/test-build.sh runs this inside a sandbox that denies LaunchServices
+# registration, and macOS will not apply one sandbox inside another. Two of
+# Xcode's own then fail with "sandbox_apply: Operation not permitted" and are
+# turned off for the archive: the one around package manifests (a user default),
+# and swift-plugin-server's around macros (a build setting), without which every
+# @State fails to expand: SwiftUI's is a macro in the 27 SDK. Neither changes
+# what is built, only how those helpers run. Only test-build.sh sets this; a
+# release never runs sandboxed.
+XCODE_SANDBOX=()
+if [ "${RELEASE_SH_IN_SANDBOX:-}" = 1 ]; then
+    XCODE_SANDBOX=(-IDEPackageSupportDisableManifestSandbox=YES SWIFTC_DISABLE_SANDBOX=YES)
+    echo "  Xcode's own sandboxes  off (inside test-build.sh's)"
 fi
 
 if [ "$SKIP_NOTARIZE" -eq 0 ]; then
@@ -335,6 +359,7 @@ xcodebuild -project apps/iSCSIInitiator.xcodeproj \
     -scheme "$SCHEME" -configuration Release \
     -archivePath "$ARCHIVE" -destination 'generic/platform=macOS' \
     -allowProvisioningUpdates ${XCODE_AUTH[@]+"${XCODE_AUTH[@]}"} \
+    ${XCODE_SANDBOX[@]+"${XCODE_SANDBOX[@]}"} \
     archive >"$BUILD/archive.log" 2>&1 \
     || { tail -40 "$BUILD/archive.log"; die "archive failed (full log: $BUILD/archive.log)"; }
 
@@ -521,7 +546,7 @@ codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | sed 's/^/  /'
 
 # ------------------------------------------------------------- 5. notarize app
 if [ "$SKIP_NOTARIZE" -eq 0 ]; then
-    say "notarizing the app (pass 1 of 2)"
+    if [ "$APP_ONLY" -eq 1 ]; then say "notarizing the app"; else say "notarizing the app (pass 1 of 2)"; fi
     ZIP="$BUILD/$APP_NAME-app.zip"
     rm -f "$ZIP"
     ditto -c -k --keepParent "$APP" "$ZIP"
@@ -530,6 +555,88 @@ if [ "$SKIP_NOTARIZE" -eq 0 ]; then
     xcrun notarytool log <submission-id> <the same credentials>"
     xcrun stapler staple "$APP"
     rm -f "$ZIP"
+fi
+
+# Step 11, and the feed assertion that ends every run, as functions: --app-only
+# leaves through them too, from 5b.
+#
+# Every xcodebuild leaves the app it produced registered with LaunchServices,
+# and a registered bundle claims the FSKit short name `iSCSI`. Two builds and an
+# archive are three claimants, at which point `mount -F` cannot resolve the name
+# and reports "File system named iSCSI not found" — which reads as "not
+# installed" while every presence check says healthy.
+#
+# This bit the author's own machine mid-test: a release build and an archive
+# registered two extra copies behind a working install, and attaching stopped
+# working until they were pruned by hand. The build products are not something
+# anyone should be launching, so unregister them here rather than leaving them
+# to collide with the copy in /Applications.
+unregister_build_products() {
+    LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if [ -x "$LSREG" ]; then
+        # Ask LaunchServices what it has registered, rather than asking the
+        # filesystem what exists. They disagree: this script deletes the archive at
+        # the start of every run, so by the next one the record points at a path
+        # that is gone — and a `find` cannot see a directory that is not there
+        # while `mount -F` still trips over its registration. Unregistering a
+        # missing path works fine and is what clears it.
+        pruned=0
+        while IFS= read -r stale; do
+            [ -n "$stale" ] || continue
+            "$LSREG" -u "$stale" >/dev/null 2>&1 || true
+            pruned=$((pruned + 1))
+        done < <("$LSREG" -dump 2>/dev/null \
+                 | grep -o "/[^\"]*DerivedData/[^\"]*\.app\(/Contents/Extensions/\)" \
+                 | sed 's|/Contents/Extensions/$||' | sort -u)
+        [ "$pruned" -gt 0 ] && echo "  unregistered $pruned build product(s)"
+        "$LSREG" -u "$APP" >/dev/null 2>&1 || true
+    fi
+}
+
+# The other half of the guarantee made at the top: say it held, or refuse to
+# exit quietly having broken it. A run that has not published must not have
+# touched the feed, and asserting that is worth more than the warning this used
+# to print — which was ignored twice, once expensively.
+assert_feed_untouched() {
+    [ "$PUBLISH" -eq 0 ] || return 0
+    APPCAST_AFTER=$(shasum -a 256 appcast.xml 2>/dev/null | awk '{print $1}')
+    if [ "$APPCAST_AFTER" != "$APPCAST_BEFORE" ]; then
+        die "appcast.xml changed during a run that did not publish anything.
+Restore it (git checkout -- appcast.xml) before committing: a feed entry naming
+a release that does not exist is a failed download for everyone who checks in
+between. This is a bug in this script — the feed is written only under
+--publish."
+    fi
+    echo "  appcast.xml untouched, as it should be without --publish"
+}
+
+# --------------------------------------------------- 5b. --app-only stops here
+#
+# A test build for a VM is the notarized, stapled app and nothing after it. No
+# DMG: mounting one gets the app inside it registered with LaunchServices by the
+# system, outside this process tree, where the sandbox scripts/test-build.sh
+# runs this in cannot stop it. On a Mac with an installed copy, that is one more
+# claimant to the FSKit module (step 11). No second notarization, and no Sparkle
+# signature, since nothing installs a test build through Sparkle.
+if [ "$APP_ONLY" -eq 1 ]; then
+    say "packaging the app alone (--app-only)"
+    BUILD_NUMBER=$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")
+    if [ "$SKIP_NOTARIZE" -eq 0 ]; then
+        xcrun stapler validate "$APP" | sed 's/^/  /'
+        spctl -a -vvv -t exec "$APP" 2>&1 | sed 's/^/  /'
+        APP_ZIP="$BUILD/iSCSI-Initiator-$VERSION-$BUILD_NUMBER.zip"
+    else
+        APP_ZIP="$BUILD/iSCSI-Initiator-$VERSION-$BUILD_NUMBER-UNNOTARIZED.zip"
+    fi
+    rm -f "$APP_ZIP"
+    ditto -c -k --keepParent "$APP" "$APP_ZIP"
+    unregister_build_products
+    say "done"
+    echo "  $APP_ZIP"
+    ls -lh "$APP_ZIP" | awk '{print "  " $5}'
+    echo
+    assert_feed_untouched
+    exit 0
 fi
 
 # ------------------------------------------------------------------- 6/7. dmg
@@ -775,57 +882,13 @@ The release is published; the feed has NOT been updated, so no user sees this."
 fi
 
 # ------------------------------------------------ 11. unregister what we built
-#
-# Every xcodebuild leaves the app it produced registered with LaunchServices,
-# and a registered bundle claims the FSKit short name `iSCSI`. Two builds and an
-# archive are three claimants, at which point `mount -F` cannot resolve the name
-# and reports "File system named iSCSI not found" — which reads as "not
-# installed" while every presence check says healthy.
-#
-# This bit the author's own machine mid-test: a release build and an archive
-# registered two extra copies behind a working install, and attaching stopped
-# working until they were pruned by hand. The build products are not something
-# anyone should be launching, so unregister them here rather than leaving them
-# to collide with the copy in /Applications.
-LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [ -x "$LSREG" ]; then
-    # Ask LaunchServices what it has registered, rather than asking the
-    # filesystem what exists. They disagree: this script deletes the archive at
-    # the start of every run, so by the next one the record points at a path
-    # that is gone — and a `find` cannot see a directory that is not there
-    # while `mount -F` still trips over its registration. Unregistering a
-    # missing path works fine and is what clears it.
-    pruned=0
-    while IFS= read -r stale; do
-        [ -n "$stale" ] || continue
-        "$LSREG" -u "$stale" >/dev/null 2>&1 || true
-        pruned=$((pruned + 1))
-    done < <("$LSREG" -dump 2>/dev/null \
-             | grep -o "/[^\"]*DerivedData/[^\"]*\.app\(/Contents/Extensions/\)" \
-             | sed 's|/Contents/Extensions/$||' | sort -u)
-    [ "$pruned" -gt 0 ] && echo "  unregistered $pruned build product(s)"
-    "$LSREG" -u "$APP" >/dev/null 2>&1 || true
-fi
+unregister_build_products
 
 say "done"
 echo "  $DMG"
 ls -lh "$DMG" | awk '{print "  " $5}'
 echo
-# The other half of the guarantee made at the top: say it held, or refuse to
-# exit quietly having broken it. A run that has not published must not have
-# touched the feed, and asserting that is worth more than the warning this used
-# to print — which was ignored twice, once expensively.
-if [ "$PUBLISH" -eq 0 ]; then
-    APPCAST_AFTER=$(shasum -a 256 appcast.xml 2>/dev/null | awk '{print $1}')
-    if [ "$APPCAST_AFTER" != "$APPCAST_BEFORE" ]; then
-        die "appcast.xml changed during a run that did not publish anything.
-Restore it (git checkout -- appcast.xml) before committing: a feed entry naming
-a release that does not exist is a failed download for everyone who checks in
-between. This is a bug in this script — the feed is written only under
---publish."
-    fi
-    echo "  appcast.xml untouched, as it should be without --publish"
-fi
+assert_feed_untouched
 
 if [ "$SKIP_NOTARIZE" -eq 0 ] && [ "$PUBLISH" -eq 0 ]; then
     echo "Not published, so the feed is unchanged and advertises nothing new."

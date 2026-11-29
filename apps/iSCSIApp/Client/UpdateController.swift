@@ -243,7 +243,11 @@ struct CheckForUpdatesButton: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Button { updates.checkForUpdates() } label: {
+            // Sparkle's window takes it from here, so the drop-down closes.
+            Button {
+                MenuBarWindow.close()
+                updates.checkForUpdates()
+            } label: {
                 Label(String(localized: "Check for Updates…"), systemImage: "arrow.down.circle")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())

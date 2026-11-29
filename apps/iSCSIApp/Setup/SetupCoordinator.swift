@@ -54,17 +54,17 @@ final class SetupCoordinator: ObservableObject {
 
     @Published private(set) var reports: [Report] = []
     /// Any pass is running. Passes overlap — the launch refresh, the Setup
-    /// screen's own check, coming to the foreground — so this is counted:
+    /// tab's own check, coming to the foreground — so this is counted:
     /// the first pass to end must not report the others as done.
     @Published private(set) var isChecking = false
     private var passesInFlight = 0 {
         didSet { isChecking = passesInFlight > 0 }
     }
-    /// The step whose action is running, so the screen can say so.
+    /// The step whose action is running, so the Setup tab can say so.
     ///
     /// Tracked here rather than read off the step's own `.checking` state
     /// because `perform` does not republish until it returns: a step can set
-    /// itself to `.checking` and the screen will not know for as long as the
+    /// itself to `.checking` and the tab will not know for as long as the
     /// work takes. Registering the daemon can take seconds — it waits for
     /// launchd to record the job and for the daemon to answer — and for all of
     /// that the button sat there lit and unchanged, which reads as a button
@@ -78,12 +78,14 @@ final class SetupCoordinator: ObservableObject {
     /// on this.
     var isReady: Bool { Self.isReady(reports) }
 
-    /// Checking, or running a step's action. What the sidebar's spinner shows.
+    /// Checking, or running a step's action. What Setup opening by itself
+    /// waits out, and what keeps the empty window on its progress spinner.
     var isWorking: Bool { isChecking || busyStepID != nil }
 
     /// A finished check found something to address. Narrower than `!isReady`,
-    /// which is also true before the first check has finished: the "!" is
-    /// for something the user can act on, not for "not known yet".
+    /// which is also true before the first check has finished: the menu bar
+    /// icon's warning is for something the user can act on, not for "not
+    /// known yet".
     var needsAttention: Bool {
         reports.contains { !$0.isOptional && $0.state.needsAttention }
     }
@@ -129,7 +131,7 @@ final class SetupCoordinator: ObservableObject {
         defer { busyStepID = nil; busyLabel = nil }
         await step.perform()
         // Re-check everything, not just this step: satisfying one commonly
-        // unblocks another, and the screen should show that immediately rather
+        // unblocks another, and the tab should show that immediately rather
         // than waiting for the user to go away and come back.
         await checkAll()
     }
@@ -155,7 +157,7 @@ final class SetupCoordinator: ObservableObject {
 
 /// Adapts `DaemonController` to `SetupStep`. The controller predates the
 /// protocol and carries more detail than a step needs (it drives the M2 probe
-/// panel); this exposes only what the setup screen renders.
+/// panel); this exposes only what Settings' Setup tab renders.
 @MainActor
 final class DaemonStep: SetupStep {
     let id = "daemon"

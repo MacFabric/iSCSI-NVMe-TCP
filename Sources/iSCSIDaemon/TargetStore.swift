@@ -115,6 +115,23 @@ public actor TargetStore {
         try persist(records.filter { $0.id != expected.id })
     }
 
+    /// Move every target `server` owns to a new host and port, in one write.
+    /// Returns the records as stored. Ids do not change, so keychain items
+    /// stay reachable.
+    public func rewritePortal(of server: ServerRecord, toHost host: String,
+                              port: UInt16) throws -> [TargetRecord] {
+        var records = all()
+        var moved: [TargetRecord] = []
+        for index in records.indices where ServerMembership.owns(server, records[index]) {
+            records[index].host = host
+            records[index].port = port
+            moved.append(records[index])
+        }
+        guard !moved.isEmpty else { return [] }
+        try persist(records)
+        return moved
+    }
+
     /// Account erasure must invalidate the shared cache in the same actor turn.
     public func removeConfiguration(_ removeFiles: @Sendable () throws -> Void) throws {
         try removeFiles()

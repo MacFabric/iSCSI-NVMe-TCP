@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
     let setup = SetupCoordinator()
     let attachments = AttachmentManager()
     let updates = UpdateController()
+    /// The Traffic window's chart, sampling while Settings has it on.
+    let traffic = TrafficMonitor()
 
     private var cancellables: Set<AnyCancellable> = []
 
@@ -74,7 +76,7 @@ final class AppModel: ObservableObject {
 
         // Read the targets the moment setup turns ready, whoever ran the
         // check. `refresh` reads them only when its own pass ends ready, and
-        // the Setup screen checks on its own — when it appears, on Re-check,
+        // Settings' Setup tab checks on its own — when it appears, on Re-check,
         // after each step's button — so a launch that started not ready used
         // to finish green with an empty Targets pane, until the next return
         // to the foreground or a save. On a launch that is ready at once,
@@ -94,15 +96,65 @@ final class AppModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Views read setup through this model (`isReady`, the sidebar's
-        // spinner and "!"), and observe only this model. Without passing its
-        // changes on, they redrew when something here happened to change too.
+        // Views read setup through this model (`isReady`, the window's Setup
+        // banner, Setup opening by itself), and observe only this model.
+        // Without passing its changes on, they redrew when something here
+        // happened to change too.
         setup.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        // The same for the attachment list, which `tree` and `rows` read: a
+        // Finder eject changes it and nothing here.
+        attachments.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
     }
 
     @Published private(set) var targets: [TargetRecord] = []
+    /// The saved servers as the daemon last listed them, read in the same
+    /// pass as `targets`: the only servers ever sent back to it. Empty
+    /// against a daemon too old to keep any, and until a list succeeds. The
+    /// window draws `displayedServers`.
+    @Published private(set) var servers: [ServerRecord] = []
+    /// Each server's last answer to "what do you offer", by server id. In
+    /// memory only, and asked only on request (`discover`, `discoverAll`):
+    /// never on a timer, never on coming to the front.
+    @Published private(set) var discovery: [String: DiscoveryState] = [:]
+    /// The ask whose answer `discovery` is waiting for, per server: of two
+    /// asks of one server in flight, only the later one's answer is kept.
+    private var discoveryAsks: [String: UUID] = [:]
+    /// Whether the daemon is known to answer the server calls
+    /// (`DaemonCapabilities.answersServers` of the `DaemonInfo` it last gave).
+    /// False against a daemon older than build 60, where servers are grouped
+    /// here, read-only, and nothing is asked of them; false too until the
+    /// daemon has said what it is. Not whether the last list succeeded: a
+    /// failed list is reported as itself.
+    @Published private(set) var serversAreEditable = false
+
+    /// The servers the window draws: `servers`, then a stand-in for each
+    /// saved target none of them owns (`ServerMembership.standIns`), so that
+    /// no saved target is hidden — an attached one with its Detach least of
+    /// all. Against a daemon too old to keep servers the stand-ins are all
+    /// there is; with a current one they cover a server list that failed, or
+    /// was read before the targets, until the next list succeeds. Display
+    /// only (`isEditable`).
+    var displayedServers: [ServerRecord] {
+        servers + ServerMembership.standIns(for: targets, missingFrom: servers)
+    }
+
+    /// Whether `server` can be asked what it offers, edited or removed: the
+    /// daemon answers the server calls and listed it. A stand-in cannot. The
+    /// daemon knows none of their ids, and it would store a server sent
+    /// under one as a new server.
+    func isEditable(_ server: ServerRecord) -> Bool {
+        serversAreEditable && servers.contains { $0.id == server.id }
+    }
+
+    /// What the window's sidebar draws.
+    var tree: SidebarTree {
+        SidebarTree.build(servers: displayedServers, targets: targets, discovery: discovery,
+                          attachments: attachments.attachments.map(\.summary))
+    }
     /// Target reads under way: a whole `refresh`, its setup pass included —
     /// at launch that pass is most of the wait — or a read after setup
     /// turned ready. Counted, because they overlap.
@@ -112,10 +164,10 @@ final class AppModel: ObservableObject {
     /// empty `targets` means "not read yet", not "no targets".
     @Published private(set) var hasReadTargets = false
 
-    /// Nothing to show on Targets *yet*: the list has not been read, and a
+    /// Nothing to show in the window *yet*: the list has not been read, and a
     /// read — or the setup check before it — is under way or has not started.
-    /// The screen shows progress for this rather than "Finish setup first",
-    /// which would be a claim nobody has checked.
+    /// The empty window shows progress for this rather than "Finish setup
+    /// first", which would be a claim nobody has checked.
     var isAwaitingFirstRead: Bool {
         !hasReadTargets && (isLoadingTargets || setup.isWorking || setup.reports.isEmpty)
     }
@@ -133,6 +185,15 @@ final class AppModel: ObservableObject {
     /// A request to show the main window. Set by the app delegate and the
     /// auto-attach run; `MenuBarLabel` opens the window and clears it.
     @Published var wantsMainWindow = false
+    /// Whether that request is someone's launch or reopen, which takes the
+    /// focus the way any app's does. The auto-attach run's does not: it ends
+    /// at a moment nobody chose, perhaps mid-sentence in another app.
+    var mainWindowTakesFocus = false
+    /// A request to show Setup: Settings, on its Setup tab. Set by
+    /// `showSetup`; `MenuBarLabel` opens Settings and clears it, because
+    /// `openSettings` exists only inside a view, and the label is the one
+    /// view that is there with no window open.
+    @Published var wantsSetup = false
     /// Marked targets the login-time run could not attach, by target id. Set
     /// when the run ends; cleared for a target once it attaches by any path, or
     /// when the user removes it or unchecks it.
@@ -145,6 +206,14 @@ final class AppModel: ObservableObject {
     lazy var autoAttacher = AutoAttacher(model: self)
 
     var isReady: Bool { setup.isReady }
+
+    /// Shows Setup, for the menu bar's "Finish setting up", which may be
+    /// clicked with no window open. Always a click, so it takes the focus.
+    /// The main window opens Setup itself (`SettingsTab.openSetup`), by
+    /// hand and by itself, with an `openSettings` of its own.
+    func showSetup() {
+        wantsSetup = true
+    }
 
     /// The app was launched as a login item: attach what is marked, with
     /// nothing on screen. Sparkle waits for the run — an update alert is a
@@ -179,7 +248,8 @@ final class AppModel: ObservableObject {
         let autoAttachFailure: PresentableError?
         var id: String { target.id }
 
-        var isAttached: Bool { attachment?.isFullyAttached ?? false }
+        /// The disk exists, whether or not anything of it is mounted.
+        var isAttached: Bool { attachment?.isAttached ?? false }
         var volumePath: String? { attachment?.volumePaths.first }
     }
 
@@ -214,23 +284,26 @@ final class AppModel: ObservableObject {
             // gate and Uninstall all read this list, and a relaunch after an
             // update often finds setup unsatisfied with volumes still up.
             // Without targets they show as orphans, which can be detached.
-            await attachments.reconcile(targets: targets)
+            await attachments.reconcile(targets: targets, operationsInFlight: busy)
             return false
         }
         return await readTargets(reportingErrors: reportingErrors)
     }
 
     /// The daemon's half of `refresh`, for when setup is already known to be
-    /// ready: the targets, the sessions, and what is mounted.
+    /// ready: the targets and their servers, the sessions, and what is mounted.
     @discardableResult
     private func readTargets(reportingErrors: Bool) async -> Bool {
         targetReadsInFlight += 1
         defer { targetReadsInFlight -= 1 }
         do {
-            targets = try await DaemonConnection.listTargets()
+            // Servers before `hasReadTargets`: until they are read too, a
+            // window drawing the tree would show the targets under no server
+            // and say the daemon keeps none.
+            try await readTargetList(reportingErrors: reportingErrors)
             hasReadTargets = true
             sessions = try await DaemonConnection.sessions()
-            await attachments.reconcile(targets: targets)
+            await attachments.reconcile(targets: targets, operationsInFlight: busy)
             for attachment in attachments.attachments where attachment.device != nil {
                 autoAttachFailures[attachment.targetID] = nil
             }
@@ -241,7 +314,313 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func save(_ target: TargetRecord, secret: String?, mutualSecret: String? = nil) async {
+    /// The saved targets, then the servers they sit under. Always the two
+    /// together: the tree draws a target under its server, and saving a
+    /// target at a new address is what makes the daemon add one.
+    private func readTargetList(reportingErrors: Bool = true) async throws {
+        targets = try await DaemonConnection.listTargets()
+        await readServers(reportingErrors: reportingErrors)
+    }
+
+    /// The saved targets and servers read again now, for a question that
+    /// names them or a decision that rests on them: Remove Server…'s
+    /// confirmation, Add Server's Cancel. false, with why presented, when
+    /// the targets could not be read; a failed server list is presented on
+    /// its own and leaves the servers last read.
+    @discardableResult
+    func rereadTargetList() async -> Bool {
+        do {
+            try await readTargetList()
+            return true
+        } catch {
+            present(error, doing: String(localized: "Reading your targets"))
+            return false
+        }
+    }
+
+    /// The servers: the daemon's when it keeps them, otherwise none, and
+    /// the window groups the targets itself, read-only (`displayedServers`).
+    /// A failure is reported on its own and fails nothing else: the targets
+    /// attach without their servers, and the login-time run waits on the
+    /// target read. A failed list leaves the servers last read, and the
+    /// window draws any target they miss under a stand-in.
+    private func readServers(reportingErrors: Bool) async {
+        do {
+            // Fetched when Setup has not asked yet: the gate on the server
+            // calls reads what this leaves behind.
+            let answersServers = DaemonCapabilities.answersServers(
+                try await DaemonConnection.currentInfo())
+            serversAreEditable = answersServers
+            if answersServers {
+                let listed = try await DaemonConnection.listServers()
+                servers = listed
+                // An answer is kept only for a server still saved.
+                let saved = Set(listed.map(\.id))
+                discovery = discovery.filter { saved.contains($0.key) }
+                discoveryAsks = discoveryAsks.filter { saved.contains($0.key) }
+            } else {
+                // None of the daemon's: the stand-ins `displayedServers`
+                // adds are the whole grouping. Kept out of `servers`, so a
+                // daemon updated while the app runs, whose first list then
+                // fails, is never sent one of them.
+                servers = []
+                discovery = [:]
+                discoveryAsks = [:]
+            }
+        } catch {
+            // Whatever the daemon last said of itself: unknown, when it has
+            // said nothing, is not known to answer.
+            serversAreEditable = DaemonCapabilities.answersServers(DaemonConnection.knownInfo)
+            if reportingErrors { present(error, doing: String(localized: "Reading your servers")) }
+        }
+    }
+
+    // MARK: - Servers
+
+    /// Asks a saved server what it offers. Saved targets show regardless;
+    /// this adds the ones not saved, and marks the saved ones it no longer
+    /// lists. Nothing is asked of a daemon too old to keep servers.
+    func discover(_ serverID: String) async {
+        guard serversAreEditable, let server = servers.first(where: { $0.id == serverID })
+        else { return }
+        let ask = UUID()
+        discoveryAsks[serverID] = ask
+        // The last answer's rows stay while this one is out, so that asking
+        // again takes away no offered row, or a selection of one.
+        discovery[serverID] = .asking(previous: discovery[serverID]?.offeredList)
+        let answer: DiscoveryState
+        do {
+            answer = .offered(try await DaemonConnection.discoverServer(id: serverID))
+        } catch {
+            // Worded as the Discover screen worded a failed search.
+            let details = LocalizedStorageError.details(error as NSError)
+            answer = .failed(message: [details.message, details.suggestion]
+                .compactMap { $0 }.joined(separator: " "))
+        }
+        // A later ask of this server, or its removal, has made this answer
+        // stale: drop it.
+        guard discoveryAsks[serverID] == ask else { return }
+        discoveryAsks[serverID] = nil
+        guard servers.contains(where: { $0.id == serverID }) else {
+            discovery[serverID] = nil
+            return
+        }
+        discovery[serverID] = answer
+        if case .offered = answer {
+            // An address that answered is worth suggesting for the next one.
+            LastPortal.remember(host: server.host, port: server.port, nvme: server.isNVMe)
+        }
+    }
+
+    /// Asks every saved server at once. Each answer lands as it arrives, so
+    /// a server that is slow or unreachable delays no other.
+    func discoverAll() async {
+        guard serversAreEditable else { return }
+        let ids = servers.map(\.id)
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask { await self.discover(id) }
+            }
+        }
+    }
+
+    /// Saves a server and its discovery secret, then reads the lists again:
+    /// an address change moves the server's saved targets with it. Returns
+    /// the server as stored — a new one at a saved server's address takes
+    /// that server's id — or why it was not, which is **not** presented: the
+    /// server editor shows it inline, with the fields to fix still in front
+    /// of the user, where an alert from the window would wait behind the
+    /// editor's sheet. A failure after the server itself was saved (its
+    /// secret) leaves it saved and listed.
+    ///
+    /// `secret`: nil leaves the stored one, "" deletes it. A server with no
+    /// CHAP user keeps no secret, as a target with none keeps none: re-adding
+    /// the user later must not silently bring back a removed credential.
+    func saveServer(_ server: ServerRecord,
+                    secret: String?) async -> Result<ServerRecord, PresentableError> {
+        let doing = String(localized: "Saving “\(server.title)”")
+        // A stand-in is never offered for editing (`isEditable`); this is the
+        // same rule for anything that gets past that. A new server's id is
+        // the editor's own, and no stand-in has it.
+        if !servers.contains(where: { $0.id == server.id }),
+           displayedServers.contains(where: { $0.id == server.id }) {
+            return .failure(PresentableError(title: doing, message: Self.standInExplanation,
+                                             suggestion: nil))
+        }
+        // The editor locks the address while a target of the server is in
+        // use; this is the same rule for anything that gets past it. Moving
+        // the server rewrites its targets' address, which is what the app
+        // finds their mounted volumes by (`MountpointTag`). The daemon
+        // refuses while any is logged in; this says which, and why.
+        if let old = servers.first(where: { $0.id == server.id }),
+           !ServerMembership.isSameServer(old, server) {
+            await refreshSessions()
+            let inUse = rows.filter {
+                ServerMembership.owns(old, $0.target) && ($0.attachment != nil || $0.session != nil)
+            }
+            if !inUse.isEmpty {
+                return .failure(PresentableError(
+                    title: String(localized: "“\(old.title)” has targets in use"),
+                    message: String(localized: "Its address and port can't change while these are attached: \(Self.quotedNames(inUse.map(\.target))). Moving a server moves its targets, and the app finds their mounted volumes by their address."),
+                    suggestion: String(localized: "Detach them, then edit the server. Nothing was saved.")))
+            }
+        }
+        let stored: ServerRecord
+        do {
+            stored = try await DaemonConnection.saveServer(server)
+        } catch {
+            return .failure(Self.presentable(error, title: doing))
+        }
+        var failure: Error?
+        do {
+            if let secret, !secret.isEmpty {
+                try await DaemonConnection.setServerCHAPSecret(serverID: stored.id, secret: secret)
+            } else if secret != nil {
+                try await DaemonConnection.deleteServerCHAPSecret(serverID: stored.id)
+            } else if stored.chapUser?.isEmpty ?? true {
+                try? await DaemonConnection.deleteServerCHAPSecret(serverID: stored.id)
+            }
+        } catch {
+            failure = error
+        }
+        // Whatever was saved, even when its secret then failed.
+        await readTargets(reportingErrors: true)
+        if let failure { return .failure(Self.presentable(failure, title: doing)) }
+        return .success(stored)
+    }
+
+    /// Removes a server, every saved target it owns and all their secrets,
+    /// once the window has confirmed it with the user. `server` is the record
+    /// as listed: the daemon refuses one that has changed since.
+    ///
+    /// Refused while any of its targets has an attachment, any layer of one,
+    /// or an operation in flight: removing the record of a volume still up
+    /// leaves nothing that can detach it.
+    func removeServer(_ server: ServerRecord) async {
+        let doing = String(localized: "Removing “\(server.title)”")
+        guard serversAreEditable else {
+            present(DaemonConnection.needsNewerDaemon, doing: doing)
+            return
+        }
+        // Never offered for a stand-in (`isEditable`): the daemon would
+        // refuse an id it does not know, as changed.
+        guard servers.contains(where: { $0.id == server.id }) else {
+            lastError = PresentableError(title: doing, message: Self.standInExplanation,
+                                         suggestion: nil)
+            return
+        }
+        let owned = targets.filter { ServerMembership.owns(server, $0) }
+        let inUse = owned.filter { target in
+            busy.contains(target.id)
+                || attachments.attachments.contains { $0.targetID == target.id }
+        }
+        guard inUse.isEmpty else {
+            lastError = PresentableError(
+                title: String(localized: "“\(server.title)” has targets in use"),
+                message: String(localized: "Removing a server removes its saved targets, and these are attached: \(Self.quotedNames(inUse))."),
+                suggestion: String(localized: "Detach them, then remove the server. Nothing was removed."))
+            return
+        }
+        for target in owned {
+            autoAttacher.cancel(targetID: target.id)
+            clearAutoAttachFailure(for: target.id)
+        }
+        var failure: Error?
+        do {
+            try await DaemonConnection.deleteServer(server)
+            discovery[server.id] = nil
+            discoveryAsks[server.id] = nil
+        } catch {
+            failure = error
+        }
+        // After a refusal too: the daemon can have removed some targets
+        // before it stopped, and "refresh and retry" is its own advice.
+        await refresh()
+        await syncLoginItem(savedIsMarked: nil)
+        // Last, so that nothing the refresh reports hides why.
+        if let failure { present(failure, doing: doing) }
+    }
+
+    /// Saves a target its server offered and returns the record as stored,
+    /// or nil when the save failed, which is presented. The record is the one
+    /// Add on the Discover screen made: named for the part of its name after
+    /// the last colon, at the server's address, LUN 0 or namespace 1 (NSID 0
+    /// is reserved), with the server's interface choice. No CHAP user: the
+    /// daemon gives it the server's and copies the server's secret to it, so
+    /// the secret never reaches the app.
+    func adopt(_ offered: DiscoveredTargetInfo, from server: ServerRecord,
+               asRawDevice: Bool) async -> TargetRecord? {
+        let record = Self.record(adopting: offered, from: server, asRawDevice: asRawDevice)
+        do {
+            // The id the daemon stored under, as `save` uses: a target saved
+            // before keeps its id.
+            let stored = try await DaemonConnection.saveTarget(record, fromServer: server.id)
+            if !stored.autoAttach {
+                autoAttacher.cancel(targetID: stored.id)
+                clearAutoAttachFailure(for: stored.id)
+            }
+            try await readTargetList()
+            await syncLoginItem(savedIsMarked: stored.autoAttach)
+            return stored
+        } catch {
+            present(error, doing: String(localized: "Saving “\(record.displayName)”"))
+            return nil
+        }
+    }
+
+    /// The record `adopt` saves for a target its server offered, unsaved:
+    /// also what the target editor starts from when Edit… is chosen on one.
+    static func record(adopting offered: DiscoveredTargetInfo, from server: ServerRecord,
+                       asRawDevice: Bool) -> TargetRecord {
+        TargetRecord(
+            id: UUID().uuidString,
+            displayName: offered.targetIQN.split(separator: ":").last.map(String.init)
+                ?? offered.targetIQN,
+            host: server.host,
+            port: server.port,
+            targetIQN: offered.targetIQN,
+            lun: server.isNVMe ? 1 : 0,
+            chapUser: nil,
+            networkInterface: server.networkInterface,
+            interfaceFallback: server.networkInterface == nil ? nil : server.interfaceFallback,
+            attachAsRawDevice: asRawDevice ? true : nil)
+    }
+
+    /// Attach on a target the server offers: saved with its defaults, then
+    /// attached as a saved one is.
+    func attachOffered(_ offered: DiscoveredTargetInfo, from server: ServerRecord,
+                       asRawDevice: Bool) async {
+        guard let stored = await adopt(offered, from: server, asRawDevice: asRawDevice),
+              // A second click, adopting the same target, finds the first
+              // one's attach under way, or done.
+              !busy.contains(stored.id),
+              !attachments.attachments.contains(where: { $0.targetID == stored.id })
+        else { return }
+        await attach(stored)
+    }
+
+    /// Why a stand-in server (`displayedServers`) can't be asked, edited or
+    /// removed: for its detail pane, and for anything that tries.
+    static var standInExplanation: String {
+        String(localized: "The background service did not list this server when last asked, so it can't be asked what it offers, edited or removed until it does. Its saved targets are listed regardless.")
+    }
+
+    /// “A”, “B” and “C”, for a message naming targets.
+    private static func quotedNames(_ targets: [TargetRecord]) -> String {
+        ListFormatter.localizedString(byJoining: targets.map {
+            String(localized: "“\($0.displayName)”")
+        })
+    }
+
+    // MARK: - Targets
+
+    /// `server`: save it as one its server offered, as `adopt` does: a record
+    /// naming no CHAP user takes the server's, and the daemon copies the
+    /// server's secret to it, so the secret never reaches the app. The
+    /// target editor's Save for an offered target, and the detail pane's Use
+    /// These Credentials.
+    func save(_ target: TargetRecord, secret: String?, mutualSecret: String? = nil,
+              fromServer server: ServerRecord? = nil) async {
         // The editor locks these fields while the target is in use; this is
         // the same rule for anything that gets past it (the target attached
         // while the sheet was open). A mounted volume is found by its address,
@@ -265,17 +644,25 @@ final class AppModel: ObservableObject {
         do {
             // Use the id the daemon stored under: re-adding an existing
             // target keeps the old record's id.
-            let stored = try await DaemonConnection.saveTarget(target)
+            let stored: TargetRecord
+            if let server {
+                stored = try await DaemonConnection.saveTarget(target, fromServer: server.id)
+            } else {
+                stored = try await DaemonConnection.saveTarget(target)
+            }
             if !stored.autoAttach {
                 autoAttacher.cancel(targetID: stored.id)
                 clearAutoAttachFailure(for: stored.id)
             }
             // Secrets go in their own calls, never into targets.json; and
             // clearing a user name clears its secret, or re-adding the name
-            // later silently resurrects a removed credential.
+            // later silently resurrects a removed credential. The stored
+            // record's user, not the one sent: saved from a server, a record
+            // sent with none comes back with the server's, and the secret
+            // the daemon copied with it must stay.
             if let secret, !secret.isEmpty {
                 try await DaemonConnection.setCHAPSecret(targetID: stored.id, secret: secret)
-            } else if target.chapUser == nil {
+            } else if stored.chapUser == nil {
                 try? await DaemonConnection.deleteCHAPSecret(targetID: stored.id)
             }
             if let mutualSecret, !mutualSecret.isEmpty {
@@ -284,7 +671,7 @@ final class AppModel: ObservableObject {
             } else if target.mutualChapUser == nil {
                 try? await DaemonConnection.deleteMutualCHAPSecret(targetID: stored.id)
             }
-            targets = try await DaemonConnection.listTargets()
+            try await readTargetList()
             await syncLoginItem(savedIsMarked: stored.autoAttach)
         } catch {
             present(error, doing: String(localized: "Saving “\(target.displayName)”"))
@@ -347,7 +734,7 @@ final class AppModel: ObservableObject {
         }
         do {
             try await DaemonConnection.deleteTarget(id: target.id)
-            targets = try await DaemonConnection.listTargets()
+            try await readTargetList()
             await syncLoginItem(savedIsMarked: nil)
         } catch {
             present(error, doing: String(localized: "Removing “\(target.displayName)”"))
@@ -386,7 +773,7 @@ final class AppModel: ObservableObject {
             // already tried the password macOS saved for it; without one it
             // stays locked, quietly. The row says so, and Disk Utility's Mount
             // unlocks it and can save the password for next time.
-            if !attachment.isFullyAttached, attachment.lockedVolumes.isEmpty,
+            if attachment.mountedNothing, attachment.lockedVolumes.isEmpty,
                let device = attachment.device {
                 let unit = target.isNVMe ? String(localized: "namespace") : "LUN"
                 if attachment.isBlank == true {
@@ -453,8 +840,9 @@ final class AppModel: ObservableObject {
     var orphans: [Attachment] { attachments.attachments.filter(\.isOrphan) }
 
     /// What an orphan is, from its mount source: the volume's name if one is
-    /// mounted, otherwise the target and unit it was attached as.
-    static func orphanTitle(_ orphan: Attachment) -> String {
+    /// mounted, otherwise the target and unit it was attached as. Nonisolated:
+    /// `Attachment.summary` titles orphans with it.
+    nonisolated static func orphanTitle(_ orphan: Attachment) -> String {
         if let volume = orphan.volumePaths.first { return URL(fileURLWithPath: volume).lastPathComponent }
         guard let unit = orphan.mountSource.flatMap(AutoAttachRun.mountedUnit) else { return orphan.tag }
         return "\(unit.name) \(unit.isNVMe ? String(localized: "namespace") : "LUN") \(unit.unit)"
@@ -488,6 +876,66 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Mount on a volume: it alone, on a disk that stays attached either way.
+    func mount(_ volume: VolumeInfo, ofTargetID id: String) async {
+        guard let attachment = attachments.attachments.first(where: { $0.targetID == id })
+        else { return }
+        do {
+            try await withBusy(id) { try await attachments.mount(volume, tag: attachment.tag) }
+        } catch {
+            present(error, doing: String(localized: "Mounting “\(volume.name)”"))
+        }
+    }
+
+    /// Unmount on a volume: the disk and its session stay.
+    func unmount(_ volume: VolumeInfo, ofTargetID id: String) async {
+        guard let attachment = attachments.attachments.first(where: { $0.targetID == id })
+        else { return }
+        do {
+            try await withBusy(id) { try await attachments.unmount(volume, tag: attachment.tag) }
+        } catch {
+            present(error, doing: String(localized: "Unmounting “\(volume.name)”"))
+        }
+    }
+
+    /// Mount on a target: every volume of its disk that is not mounted, as
+    /// Disk Utility's Mount does for a disk.
+    func mountAll(ofTargetID id: String) async {
+        await changeAll(ofTargetID: id, mounting: true)
+    }
+
+    /// Unmount on a target: every mounted volume of its disk, which stays
+    /// attached.
+    func unmountAll(ofTargetID id: String) async {
+        await changeAll(ofTargetID: id, mounting: false)
+    }
+
+    /// `mountAll` and `unmountAll`. Each volume is tried, since one that
+    /// refuses — locked, or in use — is no reason to leave the rest, and the
+    /// first refusal is the one alert.
+    private func changeAll(ofTargetID id: String, mounting: Bool) async {
+        guard let attachment = attachments.attachments.first(where: { $0.targetID == id })
+        else { return }
+        var failure: (error: Error, volume: String)?
+        await withBusy(id) {
+            for volume in attachment.volumes where volume.isMounted != mounting {
+                do {
+                    if mounting {
+                        try await attachments.mount(volume, tag: attachment.tag)
+                    } else {
+                        try await attachments.unmount(volume, tag: attachment.tag)
+                    }
+                } catch {
+                    if failure == nil { failure = (error, volume.name) }
+                }
+            }
+        }
+        guard let failure else { return }
+        present(failure.error, doing: mounting
+                ? String(localized: "Mounting “\(failure.volume)”")
+                : String(localized: "Unmounting “\(failure.volume)”"))
+    }
+
     func reveal(_ row: Row) {
         guard let path = row.volumePath else { return }
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
@@ -511,7 +959,8 @@ final class AppModel: ObservableObject {
     }
 }
 
-struct PresentableError: Identifiable {
+/// An `Error` only so that `saveServer` can return one in a `Result`.
+struct PresentableError: Identifiable, Error {
     let id = UUID()
     let title: String
     let message: String

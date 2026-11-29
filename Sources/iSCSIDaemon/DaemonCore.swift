@@ -132,8 +132,17 @@ public actor DaemonCore {
         self.initiatorName = initiatorName
         self.hostIdentity = hostIdentity ?? HostIdentity.nvmeHost()
         self.policy = policy
-        self.transportFactory = transportFactory
+        // Counted here, once, so no path that connects can miss it: sessions,
+        // recoveries, NVMe's admin and I/O queues, discovery and redirects.
+        let traffic = self.traffic
+        self.transportFactory = { host, port, binding in
+            traffic.counting(try await transportFactory(host, port, binding))
+        }
     }
+
+    /// Bytes on the wire, across every transport `transportFactory` makes.
+    /// `nonisolated` for `daemonInfo`, like `initiatorName`.
+    public nonisolated let traffic = TrafficCounter()
 
     /// The host NQN this daemon presents, for the app to show.
     public nonisolated var hostNQN: String { hostIdentity.nqn }
