@@ -61,13 +61,18 @@ public actor ServerStore {
     /// `save`, refusing an edit that would make a stored server the same
     /// server as a different stored one: `save` would fuse them under the
     /// other's id, and this one's discovery secret would stay in the keychain
-    /// under an id nothing names. Checked in the same actor turn as the
-    /// write, so nothing saved meanwhile can slip between them. A record
-    /// whose id is not stored is not an edit, and still takes the id of the
-    /// server it matches.
+    /// under an id nothing names. Refusing too an edit of its protocol, which
+    /// is part of what the server is: its targets would be left owned by
+    /// nothing. Checked in the same actor turn as the write, so nothing saved
+    /// meanwhile can slip between them. A record whose id is not stored is
+    /// not an edit, and still takes the id of the server it matches.
     @discardableResult
     public func saveRefusingMerge(_ record: ServerRecord) throws -> ServerRecord {
         let records = all()
+        if let stored = records.first(where: { $0.id == record.id }),
+           stored.isNVMe != record.isNVMe {
+            throw ServerConfigurationError.protocolChanged(server: stored.title)
+        }
         if records.contains(where: { $0.id == record.id }),
            let other = records.first(where: {
                $0.id != record.id && ServerMembership.isSameServer($0, record)
@@ -163,6 +168,8 @@ public enum ServerConfigurationError: Error, LocalizedError, Equatable {
     case notOnServer(target: String, server: String)
     /// The server names a discovery CHAP user and the keychain has no secret for it.
     case secretMissing(user: String, server: String)
+    /// An edit would change a saved server's protocol.
+    case protocolChanged(server: String)
 
     public var errorDescription: String? {
         switch self {
@@ -170,6 +177,8 @@ public enum ServerConfigurationError: Error, LocalizedError, Equatable {
             return "This server is no longer saved."
         case .sameAsAnother(let other):
             return "“\(other)” is already saved with this address and port."
+        case .protocolChanged(let server):
+            return "The protocol of “\(server)” cannot change."
         case .notOnServer(let target, let server):
             return "“\(target)” is not at the address of “\(server)”."
         case .secretMissing(let user, let server):
@@ -191,6 +200,9 @@ public enum ServerConfigurationError: Error, LocalizedError, Equatable {
             return "Edit the server and enter its CHAP secret. Asking without one "
                  + "would mean asking with no authentication at all, which is not "
                  + "what the server is configured for."
+        case .protocolChanged:
+            return "Add a server of the other protocol at that address instead. "
+                 + "Nothing was saved."
         }
     }
 }

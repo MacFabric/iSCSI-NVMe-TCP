@@ -742,11 +742,18 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     /// one at the old address, which is left empty; the other order would let
     /// it make one at the new address, and this server's save would then be
     /// refused as a merge.
+    ///
+    /// A change of protocol is refused before any of that (and again by
+    /// `saveRefusingMerge`, in the turn that writes): it is not a move, and
+    /// reserving the targets for one would only wait on them first.
     private func save(_ record: ServerRecord) async throws -> ServerRecord {
         let servers = self.servers
         let targets = self.targets
-        guard let existing = await servers.all().first(where: { $0.id == record.id }),
-              !Self.isSameAddress(existing, record) else {
+        let existing = await servers.all().first(where: { $0.id == record.id })
+        if let existing, existing.isNVMe != record.isNVMe {
+            throw ServerConfigurationError.protocolChanged(server: existing.title)
+        }
+        guard let existing, !Self.isSameAddress(existing, record) else {
             return try await servers.saveRefusingMerge(record)
         }
         let moving = await targets.all().filter { ServerMembership.owns(existing, $0) }
@@ -800,6 +807,12 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     /// server last, its secret before it: a keychain refusal anywhere leaves
     /// whatever names the refused secret in place, still under its server,
     /// and calling this again finishes the job.
+    ///
+    /// Reserving can wait seconds on a unit, and the server can be edited
+    /// meanwhile without moving (its name, its discovery user). So the
+    /// server is compared again with the targets, once all are reserved and
+    /// before anything is deleted: found changed only by the last step, it
+    /// would have cost every target and secret for a refusal.
     private func remove(_ expected: ServerRecord) async throws {
         let servers = self.servers
         let targets = self.targets
@@ -809,7 +822,8 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
         }
         let owned = await targets.all().filter { ServerMembership.owns(expected, $0) }
         try await withTargetRemovals(of: owned) {
-            guard await targets.all().filter({ ServerMembership.owns(expected, $0) }) == owned
+            guard await servers.all().first(where: { $0.id == expected.id }) == expected,
+                  await targets.all().filter({ ServerMembership.owns(expected, $0) }) == owned
             else { throw ServerRemovalError.changed }
             for target in owned {
                 try await targets.delete(expected: target) {
@@ -844,10 +858,24 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
             let value = try await operation()
             result.withLock { $0 = value }
         }
+        // Cannot be nil: `reserving` returns only after `operation` has, or
+        // throws. Thrown rather than trapped all the same: this is a root
+        // daemon serving every account's sessions.
         guard let value = result.withLock({ $0 }) else {
-            preconditionFailure("the reserved operation returned without a result")
+            DaemonLog.error("withTargetRemovals: the reserved operation returned without a result")
+            throw ReservationError.noResult
         }
         return value
+    }
+
+    /// What `withTargetRemovals` throws if its operation ran and left no
+    /// result, which nothing should be able to make happen.
+    private enum ReservationError: Error, LocalizedError {
+        case noResult
+        var errorDescription: String? {
+            "The background service could not finish the change: an internal step returned nothing."
+        }
+        var recoverySuggestion: String? { "Refresh and retry." }
     }
 
     private static func reserving(_ records: ArraySlice<TargetRecord>, in core: DaemonCore,

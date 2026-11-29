@@ -76,6 +76,24 @@ struct ServerStoreTests {
         #expect(await store.all().map(\.id) == ["b"])
     }
 
+    @Test("a stored server's protocol is refused a change, and nothing is written")
+    func protocolChangeIsRefused() async throws {
+        let url = temporaryURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+        let store = ServerStore(url: url)
+        try await store.saveRefusingMerge(server("a"))
+
+        await #expect(throws: ServerConfigurationError.protocolChanged(server: "nas.local")) {
+            try await store.saveRefusingMerge(server("a", isNVMe: true))
+        }
+        #expect(await store.all() == [server("a")])
+        // The other protocol at the same address is another server, and a
+        // new one.
+        try await store.saveRefusingMerge(server("b", isNVMe: true))
+        #expect(await store.all() == [server("a"), server("b", isNVMe: true)])
+    }
+
     @Test("ensureServers adds a server only for targets nothing owns, and writes only then")
     func ensureServersAddsOnlyMissing() async throws {
         let url = temporaryURL()

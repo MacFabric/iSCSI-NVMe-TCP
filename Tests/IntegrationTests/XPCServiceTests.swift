@@ -917,6 +917,95 @@ struct XPCServiceTests {
         }
     }
 
+    /// A delete waits for the server's targets to be free, and the server
+    /// can be edited meanwhile without moving. Then nothing may go: deleting
+    /// the targets and their secrets and only then finding the server
+    /// changed is an irreversible partial delete reported as "changed".
+    @Test func deletingAServerEditedWhileItWaitsDeletesNothing() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, first) = try await makeCore()
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            #expect(await reply {
+                service.setCHAPSecret(targetID: first.id, secret: "secret-of-first", reply: $0)
+            } == nil)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            #expect(await reply {
+                service.setServerCHAPSecret(serverID: server.id, secret: "discovery-secret", reply: $0)
+            } == nil)
+            let targetsBefore = try await targets(service)
+            // Held, so the delete waits on LUN 0 (up to `unitClaimWait`, 10 s).
+            let handle = try await login(service, lun: 0)
+
+            let encoded = try JSONEncoder().encode(server)
+            let deletion = Task { await self.reply { service.deleteServerIfUnchanged(encoded, reply: $0) } }
+            // Past its first check, and waiting.
+            try await Task.sleep(for: .milliseconds(500))
+            var renamed = server
+            renamed.displayName = "Renamed meanwhile"
+            let (_, renameError) = try await save(renamed, service)
+            #expect(renameError == nil, Comment(rawValue: describe(renameError)))
+            #expect(await reply { service.logout(session: handle, reply: $0) } == nil)
+            let error = await deletion.value
+
+            #expect(describe(error).contains("changed"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == targetsBefore)
+            #expect(await answer { service.hasCHAPSecret(targetID: first.id, reply: $0) })
+            #expect(await answer { service.hasServerCHAPSecret(serverID: server.id, reply: $0) })
+            #expect(try await servers(service) == [renamed])
+        }
+    }
+
+    /// The protocol is part of what a server is: flipping it would leave
+    /// its targets owned by nothing, and an address change with it would
+    /// move them under a server of the other protocol.
+    @Test func aSavedServersProtocolCannotChange() async throws {
+        let (core, harness, store, _) = try await makeCore()
+        defer { harness.cancelAll() }
+        let service = ISCSIXPCService(core: core, targets: store)
+        let before = try await servers(service)
+        let targetsBefore = try await targets(service)
+        let original = try #require(before.first)
+
+        var flipped = original
+        flipped.isNVMe = true
+        var flippedAndMoved = flipped
+        flippedAndMoved.port = 4420
+        for edit in [flipped, flippedAndMoved] {
+            let (stored, error) = try await save(edit, service)
+
+            #expect(stored == nil)
+            #expect(describe(error).contains("protocol"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == targetsBefore)
+            #expect(try await servers(service) == before)
+        }
+    }
+
+    /// The server names a discovery user and its secret is missing: the
+    /// target is not saved naming a user it has no secret for.
+    @Test func saveTargetFromServerWithoutItsSecretSavesNothing() async throws {
+        try await withFakeKeychain { _ in
+            let (core, harness, store, _) = try await makeCore(targetConfig: twoUnits)
+            defer { harness.cancelAll() }
+            let service = ISCSIXPCService(core: core, targets: store)
+            var server = try #require(try await servers(service).first)
+            server.chapUser = "discovery-user"
+            server = try #require(try await save(server, service).0)
+            let before = try await targets(service)
+
+            let offered = TargetRecord(id: UUID().uuidString, displayName: "Adopted",
+                                       host: "mock", port: 3260, targetIQN: Self.targetIQN, lun: 1)
+            let (stored, error) = try await save(offered, fromServer: server.id, service)
+
+            #expect(stored == nil)
+            #expect(describe(error).contains("no CHAP secret"), Comment(rawValue: describe(error)))
+            #expect(try await targets(service) == before)
+            #expect(await !answer { service.hasCHAPSecret(targetID: offered.id, reply: $0) })
+        }
+    }
+
     /// Uninstall: a server's secret goes with it, and while the keychain
     /// refuses one, the list that names it stays so the call can be repeated.
     @Test func removeAllDataRemovesServersAndTheirSecrets() async throws {
