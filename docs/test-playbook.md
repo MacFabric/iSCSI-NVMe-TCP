@@ -514,7 +514,34 @@ device exists").
 answer, what an unmount leads to), `ServerMembershipTests`,
 `SetupAutoOpenTests` and `ServerFormTests`, and the daemon's side in
 `ServerStoreTests`, `KeychainStoreTests` and `XPCServiceTests`. What follows
-is the app around them, and **none of it has been run**.
+is the app around them. **Most of it has not been run**: the first VM run
+is below, and a check says so where that run reached it.
+
+**First run: SIP-on VM, macOS 26.7.3, 2026-11-29, test builds 60.1 to 60.8.**
+Over build 59.10 with four saved NVMe/TCP targets at three addresses (two on
+the NAS, two on `iscsi-target-sim`) and nothing attached. Clicking was by
+hand; the files and logs were read over SSH. What it found, each fixed in a
+later build of the same run and confirmed there:
+
+- A target saved as a raw device, with its volume then mounted in Disk
+  Utility, read "Raw device, nothing mounted" above its mount point (60.1).
+  It now reads "Raw device, mounted outside this app" (60.2).
+- Mount was dim on a target that was not attached. It now attaches, which
+  mounts (60.2; check 4a).
+- **Detach stayed enabled after a detach, and Attach dim, for seconds**,
+  until something else redrew the toolbar (60.2): the buttons took their
+  state from the toolbar's body, and AppKit kept what the items were built
+  with. Each button now observes the model (60.4, confirmed).
+- The Traffic window was a fixed 420 × 260 around a narrow chart. It resizes
+  and the chart fills it (60.4, confirmed).
+- The toolbar was reshaped to Disk Utility's: items at the trailing edge,
+  titles under glyphs, one button for Mount and Unmount, no Traffic button
+  (60.5 to 60.8, confirmed in 60.8). The items reached the trailing edge
+  only once the window's title was back; a flexible spacer did not move
+  them.
+
+Not exercised in that run: iSCSI, CHAP, Finder's eject, a wedged target, the
+server editor, Remove Server, offered rows, Spanish and Chinese, macOS 27.
 
 The update, the old daemon and the first run go on the SIP-on VM; the rest
 can go on either, against a scratch target, with `iscsi-target-sim` on the
@@ -538,7 +565,12 @@ The app's mount, unmount, eject and detach lines are category `attach`.
    older-service banner, not even for a moment at launch. A server whose
    device wants discovery credentials has the warning mark until they are
    entered in Edit Server, and its targets attach regardless. Once more from
-   0.10.x. *Not yet run.*
+   0.10.x. *Run in part, 60.1 over 59.10, macOS 26.7.3, 2026-11-29: four
+   NVMe/TCP targets became three servers (192.168.20.1:4420 with two
+   targets, 127.0.0.1:4420, 127.0.0.1:4421), `servers.json` beside
+   `targets.json`, and both NAS targets attached. Not checked: iSCSI, CHAP,
+   the mount points against the ones before, the file's mode, the banner at
+   launch, 0.10.x.*
 2. **The new app against the old daemon.** As 1, but look before Reinstall.
    *Expected:* Setup opens by itself, its background-service step asking for
    a reinstall; the window says "Setup needs attention" (the older-service
@@ -552,7 +584,13 @@ The app's mount, unmount, eject and detach lines are category `attach`.
    dropped connection and no session logged out. After Reinstall, without a
    relaunch, the servers appear with every saved target under them and
    nothing lost, and are editable; the first listing writes `servers.json`.
-   *Not yet run.*
+   *Run in part, 60.1 against the 59.10 daemon, macOS 26.7.3, 2026-11-29:
+   Setup opened by itself on its tab, over the main window, with "the
+   background service is version 0.11.0 (59.10) but this app is 0.11.0
+   (60.1); it needs reinstalling" and a Reinstall button; no `servers.json`
+   was written, the daemon's log showed no server call and its pid did not
+   change. After Reinstall the servers were there. Not checked: the banner's
+   wording, Add Server disabled, a disk attached from before.*
 3. **What `hdiutil` says with nothing attached.** With no disk image attached
    at all: `hdiutil info -plist | plutil -p -`. *Expected:* a dictionary;
    record whether it has an empty `images` array or no `images` key. The app
@@ -578,7 +616,11 @@ The app's mount, unmount, eject and detach lines are category `attach`.
    alone, and so does an offered (gray, unsaved) row. With setup not ready,
    neither is enabled. A raw target whose volume was mounted in Disk Utility
    reads "Raw device, mounted outside this app" above its mount point.
-   *Not yet run.*
+   *Run in part, 60.2 to 60.8, macOS 26.7.3, 2026-11-29: Mount attached and
+   mounted a saved target, and a target saved as a raw device offered Attach
+   alone. Since 60.7 Mount and Unmount are one toolbar button, Unmount while
+   anything of the selection is mounted. Not checked: an offered row, setup
+   not ready, the new raw wording on screen.*
 5. **Mount and Unmount on a target.** Attach a target with two volumes (two
    in one APFS container, or two partitions). Select the target. *Expected:*
    Unmount unmounts both and Mount mounts both; with one unmounted, both are
@@ -822,7 +864,9 @@ The app's mount, unmount, eject and detach lines are category `attach`.
     drop-down. *Expected:* a small window floating above other apps',
     without taking the keyboard from the app in front; not opened at launch
     and not restored after a relaunch. With the chart off in Settings it says
-    so, and Open Settings… opens General. *Not yet run.*
+    so, and Open Settings… opens General. It resizes, and the chart fills
+    it. *Run in part, 60.4, macOS 26.7.3, 2026-11-29: the window resizes and
+    the chart scales with it. The rest not checked.*
 39. **With the Dock icon off.** Show in Dock off, the main window closed,
     Traffic from the drop-down. *Expected:* the Dock icon comes with the
     traffic window alone and goes when it closes (`dock` log); the chart

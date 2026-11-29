@@ -36,7 +36,7 @@ case, I can't be held responsible for data loss. Test it before trusting it.
 
 ## Mandatory screenshot
 
-![Setup screen](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/setup.jpg "The setup screen")
+![Setup, in Settings](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/setup.jpg "Setup lives in Settings")
 
 ## AI warning
 
@@ -48,8 +48,9 @@ If vibe-coded projects scare you, please move on.
 
 #### Setup
 
-Drag the application to /Applications like any other Mac app. On first launch the setup screen will open,
-showing any steps that need to be completed. You will likely have to enable the FSKit extension, shown below
+Drag the application to /Applications like any other Mac app. On first launch Settings will open on its Setup
+tab, showing any steps that need to be completed. It will come back by itself whenever something needs
+attention, e.g. after an update. You will likely have to enable the FSKit extension, shown below
 ![FS Kit Extension pane in System Settings](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/fskit.jpg)
 
 Certain versions of macOS, especially 26.x, have a bug that doesn't let you enable FSKit extensions through
@@ -65,14 +66,18 @@ The app detects this on launch and will clean it up for you if you let it. It's 
 
 #### Mounting a target
 
-Head to the "Discover" page and enter the address of the target you wish to connect to. Scroll down for options
-like username/password, or forcing the connection to a specific network interface. Click Search. Once discovery
-finishes, you'll be able to Add targets to the target list.
-![The list of targets](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/attach.jpg)
+The main window works like Disk Utility, on purpose. Click the + at the bottom of the sidebar and add your
+server (iSCSI or NVMe/TCP) by its address. The same sheet has options like username/password, or forcing the
+connection to a specific network interface. Once the server answers, the targets it offers appear under it,
+in gray.
+![The main window](https://github.com/jherskovic/iSCSI-NVMe-TCP/raw/main/docs/screenshots/attach.jpg)
 
-Once your target appears on the target list, right-click it and select "Edit" for security and caching options.
-Otherwise, click "Attach". Your target should be mounted in a few seconds. Eject it normally. Detach from the
-target in the Targets screen.
+Select a target and click "Attach" in the toolbar. Your target should be mounted in a few seconds, and its
+volumes will show up under it in the sidebar. Once a target is on your list, select it and click "Edit" for
+security and caching options.
+
+"Mount" and "Unmount" act on volumes and leave the disk attached, just like in Disk Utility. Eject normally
+from Finder if you prefer. "Detach" unmounts everything and disconnects from the target.
 
 ## Repo/development
 
