@@ -141,27 +141,29 @@ final class OtherCopies: SetupStep {
 
 /// Keep the shared registration rules language-neutral; localize their display
 /// text here, where the app's string catalog and language preference are available.
+/// The path list comes from `RegisteredCopies.listed`, which the package tests.
 enum LocalizedRegisteredCopies {
+    /// What the step says about copies that still exist — the orange state.
+    /// Measured on the SIP-on VM (2026-10-05): launching the app from its disk
+    /// image was enough for launchd to run the daemon from there, which kept
+    /// the image from ejecting and broke every attach once it was forced off.
     static func summary(_ copies: [RegisteredCopy], home: String) -> String {
-        let listed = paths(copies, home: home)
+        let listed = RegisteredCopies.listed(copies, home: home)
         if copies.count == 1 {
             return String(localized: "Another copy is registered at \(listed). macOS can run the background service from it instead of this one; if it is on a disk image, the image can't be ejected and attaching stops working once it is gone.")
         }
         return String(localized: "\(copies.count) other copies are registered: \(listed). macOS can run the background service from any of them instead of this one; if one is on a disk image, the image can't be ejected and attaching stops working once it is gone.")
     }
 
+    /// What the step says about records of copies that no longer exist — a
+    /// note on a row that stays green. With the copy gone, the daemon came back
+    /// from this one and FSKit listed only this one (SIP-on VM, 2026-10-05).
     static func goneNote(_ copies: [RegisteredCopy], home: String) -> String {
-        let listed = paths(copies, home: home)
+        let listed = RegisteredCopies.listed(copies, home: home)
         if copies.count == 1 {
             return String(localized: "macOS still has a record of \(listed), which no longer exists — usually an ejected disk image. Nothing uses it.")
         }
         return String(localized: "macOS still has records of \(copies.count) copies that no longer exist — usually ejected disk images: \(listed). Nothing uses them.")
-    }
-
-    private static func paths(_ copies: [RegisteredCopy], home: String) -> String {
-        copies.map { copy in
-            copy.path.hasPrefix(home + "/") ? "~" + copy.path.dropFirst(home.count) : copy.path
-        }.joined(separator: "; ")
     }
 }
 
