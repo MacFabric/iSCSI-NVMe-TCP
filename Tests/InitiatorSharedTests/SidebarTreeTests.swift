@@ -1,0 +1,144 @@
+import Testing
+@testable import InitiatorShared
+
+@Suite("The sidebar tree")
+struct SidebarTreeTests {
+    static let nameA = "iqn.2026-01.me.herko:a"
+    static let nameB = "iqn.2026-01.me.herko:b"
+
+    static let server = ServerRecord(id: "s1", displayName: "NAS", host: "nas.local",
+                                     port: 3260, isNVMe: false)
+    static let nvmeServer = ServerRecord(id: "s2", host: "10.0.0.2", port: 4420, isNVMe: true)
+
+    static func record(_ id: String, name: String = nameA, lun: UInt64 = 0,
+                       display: String = "Photos", host: String = "nas.local") -> TargetRecord {
+        TargetRecord(id: id, displayName: display, host: host, port: 3260,
+                     targetIQN: name, lun: lun)
+    }
+
+    static func volume(_ device: String, mounted: Bool = true) -> VolumeInfo {
+        VolumeInfo(device: device, name: device, mountPoint: mounted ? "/Volumes/\(device)" : nil)
+    }
+
+    static func build(servers: [ServerRecord] = [server], targets: [TargetRecord] = [],
+                      state: DiscoveryState = .unknown,
+                      attachments: [AttachmentSummary] = []) -> SidebarTree {
+        .build(servers: servers, targets: targets, discovery: [servers.first?.id ?? "": state],
+               attachments: attachments)
+    }
+
+    @Test func sectionsAppearOnlyWithServersAndISCSILeads() {
+        #expect(Self.build(servers: []).sections.isEmpty)
+        #expect(Self.build(servers: [Self.nvmeServer, Self.server]).sections.map(\.kind) == [.iSCSI, .nvme])
+        #expect(Self.build(servers: [Self.nvmeServer]).sections.map(\.kind) == [.nvme])
+    }
+
+    @Test func savedTargetsShowBeforeTheServerAnswers() {
+        let tree = Self.build(targets: [Self.record("t1")], state: .unknown)
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows.count == 1)
+        #expect(rows[0].isNoLongerOffered == false)
+    }
+
+    @Test func aFailedAskMarksNothingAsGone() {
+        let tree = Self.build(targets: [Self.record("t1")], state: .failed(message: "x"))
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows.count == 1)
+        #expect(rows.allSatisfy { !$0.isNoLongerOffered })
+    }
+
+    @Test func anOfferedTargetAlreadySavedShowsOnce() {
+        let info = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: ["10.0.0.9:3260"])
+        let tree = Self.build(targets: [Self.record("t1")], state: .offered([info]))
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows.count == 1)
+        #expect(rows[0].record != nil)
+        #expect(rows[0].offered == info)
+        #expect(rows[0].isNoLongerOffered == false)
+    }
+
+    @Test func unsavedOfferedTargetsFollowSavedOnes() {
+        let a = DiscoveredTargetInfo(targetIQN: Self.nameA, addresses: [])
+        let b = DiscoveredTargetInfo(targetIQN: Self.nameB, addresses: [])
+        let tree = Self.build(targets: [Self.record("t1", name: Self.nameB)], state: .offered([a, b]))
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows.map(\.id) == [.target("t1"), .offered(serverID: "s1", name: Self.nameA)])
+        #expect(rows[1].title == "a")
+        #expect(rows[1].record == nil)
+    }
+
+    @Test func aSavedTargetMissingFromTheAnswerIsMarked() {
+        let b = DiscoveredTargetInfo(targetIQN: Self.nameB, addresses: [])
+        let tree = Self.build(targets: [Self.record("t1")], state: .offered([b]))
+        let rows = tree.sections[0].servers[0].targets
+        #expect(rows[0].id == .target("t1"))
+        #expect(rows[0].isNoLongerOffered)
+        #expect(rows[0].offered == nil)
+    }
+
+    @Test func twoLUNsOfOneTargetAreTwoRowsWithTheLUNInTheTitle() {
+        let tree = Self.build(targets: [Self.record("t1", lun: 0), Self.record("t2", lun: 1)])
+        #expect(tree.sections[0].servers[0].targets.map(\.title) == ["Photos — LUN 0", "Photos — LUN 1"])
+    }
+
+    @Test func twoNamespacesUseNSIDInTheTitle() {
+        let nq = TargetRecord(id: "n1", displayName: "Fast", host: "10.0.0.2", port: 4420,
+                              targetIQN: "nqn.2026-01.me.herko:d", lun: 1)
+        let nq2 = TargetRecord(id: "n2", displayName: "Fast", host: "10.0.0.2", port: 4420,
+                               targetIQN: "nqn.2026-01.me.herko:d", lun: 2)
+        let tree = Self.build(servers: [Self.nvmeServer], targets: [nq, nq2])
+        #expect(tree.sections[0].servers[0].targets.map(\.title) == ["Fast — NSID 1", "Fast — NSID 2"])
+    }
+
+    @Test func aSingleLUNTitleHasNoSuffix() {
+        let tree = Self.build(targets: [Self.record("t1")])
+        #expect(tree.sections[0].servers[0].targets[0].title == "Photos")
+    }
+
+    @Test func aTargetNoServerOwnsIsDropped() {
+        let tree = Self.build(targets: [Self.record("t1", host: "elsewhere")])
+        #expect(tree.sections[0].servers[0].targets.isEmpty)
+    }
+
+    @Test func volumesAppearOnlyUnderAnAttachedNonRawTarget() {
+        let vols = [Self.volume("disk8s1"), Self.volume("disk8s2")]
+        func rows(_ a: AttachmentSummary) -> SidebarTree.TargetNode {
+            Self.build(targets: [Self.record("t1")], attachments: [a]).sections[0].servers[0].targets[0]
+        }
+        let attached = rows(AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: "disk8", volumes: vols))
+        #expect(attached.volumes.count == 2)
+        #expect(attached.isAttached)
+        let raw = rows(AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: "disk8",
+                                         isRawDevice: true, volumes: vols))
+        #expect(raw.volumes.isEmpty)
+        #expect(raw.isAttached)
+        let pending = rows(AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: nil, volumes: vols))
+        #expect(pending.volumes.isEmpty)
+        #expect(pending.isAttached == false)
+    }
+
+    @Test func anAttachmentWithEveryVolumeUnmountedIsAttached() {
+        let a = AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: "disk8",
+                                  volumes: [Self.volume("disk8s1", mounted: false)])
+        let node = Self.build(targets: [Self.record("t1")], attachments: [a]).sections[0].servers[0].targets[0]
+        #expect(node.isAttached)
+        #expect(node.volumes.count == 1)
+    }
+
+    @Test func orphansAreAttachmentsWithNoTargetID() {
+        let orphan = AttachmentSummary(tag: "o", targetID: "", title: "Old", device: "disk9")
+        let owned = AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: "disk8")
+        let tree = Self.build(targets: [Self.record("t1")], attachments: [owned, orphan])
+        #expect(tree.orphans == [orphan])
+    }
+
+    @Test func ownerOfVolumeFindsItsTarget() {
+        let a = AttachmentSummary(tag: "g", targetID: "t1", title: "x", device: "disk8",
+                                  volumes: [Self.volume("disk8s1")])
+        let tree = Self.build(targets: [Self.record("t1")], attachments: [a])
+        #expect(tree.owner(ofVolume: .volume(tag: "g", device: "disk8s1"))?.id == .target("t1"))
+        #expect(tree.owner(ofVolume: .volume(tag: "g", device: "disk9s1")) == nil)
+        #expect(tree.target(.target("t1")) != nil)
+        #expect(tree.server(.server("s1")) != nil)
+    }
+}

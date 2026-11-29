@@ -1,0 +1,102 @@
+import Testing
+@testable import InitiatorShared
+
+@Suite("The toolbar's rules")
+struct ToolbarActionsTests {
+    static let server = ServerRecord(id: "s1", host: "nas.local", port: 3260, isNVMe: false)
+
+    static func record(_ id: String) -> TargetRecord {
+        TargetRecord(id: id, displayName: id, host: "nas.local", port: 3260,
+                     targetIQN: "iqn.2026-01.me.herko:\(id)")
+    }
+
+    static func vol(_ device: String, mounted: Bool) -> VolumeInfo {
+        VolumeInfo(device: device, name: device, mountPoint: mounted ? "/Volumes/\(device)" : nil)
+    }
+
+    static func tree(_ attachment: AttachmentSummary? = nil,
+                     orphan: AttachmentSummary? = nil,
+                     offered: [DiscoveredTargetInfo] = []) -> SidebarTree {
+        .build(servers: [server], targets: [record("t1")],
+               discovery: ["s1": offered.isEmpty ? .unknown : .offered(offered)],
+               attachments: [attachment, orphan].compactMap { $0 })
+    }
+
+    static func attachment(device: String? = "disk8", raw: Bool = false,
+                           volumes: [VolumeInfo] = []) -> AttachmentSummary {
+        AttachmentSummary(tag: "g", targetID: "t1", title: "t1", device: device,
+                          isRawDevice: raw, volumes: volumes)
+    }
+
+    static func actions(_ sel: SidebarID?, _ tree: SidebarTree, ready: Bool = true,
+                        busy: Set<String> = []) -> ToolbarActions {
+        .available(for: sel, in: tree, isReady: ready, busyTargetIDs: busy)
+    }
+
+    @Test func aServerEnablesNothing() {
+        #expect(Self.actions(.server("s1"), Self.tree()) == ToolbarActions())
+    }
+
+    @Test func aTargetNotAttachedEnablesAttach() {
+        #expect(Self.actions(.target("t1"), Self.tree()) == ToolbarActions(attach: true))
+    }
+
+    @Test func anAttachedTargetWithEveryVolumeMountedEnablesUnmountAndDetach() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true)]))
+        #expect(Self.actions(.target("t1"), t) == ToolbarActions(unmount: true, detach: true))
+    }
+
+    @Test func anAttachedTargetWithEveryVolumeUnmountedEnablesMountAndDetach() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: false)]))
+        #expect(Self.actions(.target("t1"), t) == ToolbarActions(mount: true, detach: true))
+    }
+
+    @Test func anAttachedTargetWithMixedVolumesEnablesBoth() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true),
+                                                    Self.vol("disk8s2", mounted: false)]))
+        #expect(Self.actions(.target("t1"), t) == ToolbarActions(mount: true, unmount: true, detach: true))
+    }
+
+    @Test func anAttachedRawTargetEnablesOnlyDetach() {
+        let t = Self.tree(Self.attachment(raw: true, volumes: [Self.vol("disk8s1", mounted: true)]))
+        #expect(Self.actions(.target("t1"), t) == ToolbarActions(detach: true))
+    }
+
+    @Test func anUnmountedVolumeEnablesMountAndDetach() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: false)]))
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s1"), t) == ToolbarActions(mount: true, detach: true))
+    }
+
+    @Test func aMountedVolumeEnablesUnmountAndDetach() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true)]))
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s1"), t) == ToolbarActions(unmount: true, detach: true))
+    }
+
+    @Test func anOtherAttachedDiskEnablesOnlyDetach() {
+        let orphan = AttachmentSummary(tag: "o", targetID: "", title: "Old", device: "disk9")
+        let t = Self.tree(orphan: orphan)
+        #expect(Self.actions(.orphan(tag: "o"), t) == ToolbarActions(detach: true))
+    }
+
+    @Test func anOfferedRowEnablesOnlyAttach() {
+        let info = DiscoveredTargetInfo(targetIQN: "iqn.2026-01.me.herko:new", addresses: [])
+        let t = Self.tree(offered: [info])
+        #expect(Self.actions(.offered(serverID: "s1", name: info.targetIQN), t) == ToolbarActions(attach: true))
+    }
+
+    @Test func nothingAppliesWhileSetupIsNotReady() {
+        let t = Self.tree()
+        #expect(Self.actions(.target("t1"), t, ready: false) == ToolbarActions())
+    }
+
+    @Test func nothingAppliesToABusyTarget() {
+        let t = Self.tree(Self.attachment(volumes: [Self.vol("disk8s1", mounted: true)]))
+        #expect(Self.actions(.target("t1"), t, busy: ["t1"]) == ToolbarActions())
+        #expect(Self.actions(.volume(tag: "g", device: "disk8s1"), t, busy: ["t1"]) == ToolbarActions())
+        #expect(Self.actions(.target("t1"), Self.tree(), busy: ["t1"]) == ToolbarActions())
+    }
+
+    @Test func noSelectionEnablesNothing() {
+        #expect(Self.actions(nil, Self.tree()) == ToolbarActions())
+    }
+}
