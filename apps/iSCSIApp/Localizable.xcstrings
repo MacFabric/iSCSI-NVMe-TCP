@@ -49,9 +49,6 @@
         }
       }
     },
-    "!": {
-      "shouldTranslate": false
-    },
     "%@\n\nForce Eject takes the volume away from whatever is using it. Anything those apps have not saved is lost, and a file being written at that moment can be left incomplete.": {
       "localizations": {
         "es": {
@@ -67,9 +64,6 @@
           }
         }
       }
-    },
-    "%@ %llu": {
-      "shouldTranslate": false
     },
     "%@ (fell back from %@)": {
       "localizations": {
@@ -215,6 +209,22 @@
         }
       }
     },
+    "%@ of %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ de %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@，共 %2$@"
+          }
+        }
+      }
+    },
     "%@ — macOS's list of extensions leaves it out, but FSKit loads it (checked with a local test mount)": {
       "localizations": {
         "es": {
@@ -227,6 +237,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 未出现在 macOS 的扩展列表中，但本机测试确认 FSKit 可以加载它"
+          }
+        }
+      }
+    },
+    "%@, or another when it is unavailable": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, u otra cuando no esté disponible"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@，不可用时改用其他接口"
           }
         }
       }
@@ -423,18 +449,18 @@
         }
       }
     },
-    "Add %@ Target": {
+    "Add Anyway": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agregar destino %@"
+            "value": "Agregar de todos modos"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加 %1$@ 目标"
+            "value": "仍然添加"
           }
         }
       }
@@ -455,34 +481,82 @@
         }
       }
     },
-    "Add an %@ target": {
+    "Add NVMe/TCP Server…": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agregar un destino %@"
+            "value": "Agregar servidor NVMe/TCP…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加 %1$@ 目标"
+            "value": "添加 NVMe/TCP 服务器…"
           }
         }
       }
     },
-    "Add as a Raw Device": {
+    "Add Server": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agregar como dispositivo sin procesar"
+            "value": "Agregar servidor"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "作为原始设备添加"
+            "value": "添加服务器"
+          }
+        }
+      }
+    },
+    "Add Target Manually…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agregar destino manualmente…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动添加目标…"
+          }
+        }
+      }
+    },
+    "Add a server or a target": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agregar un servidor o un destino"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加服务器或目标"
+          }
+        }
+      }
+    },
+    "Add iSCSI Server…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agregar servidor iSCSI…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加 iSCSI 服务器…"
           }
         }
       }
@@ -519,34 +593,18 @@
         }
       }
     },
-    "Add mounts its volumes in Finder. Add as a Raw Device leaves the disk unmounted, as /dev/rdiskN, for a virtual machine.": {
+    "Add the storage device that offers your iSCSI targets or NVMe/TCP subsystems. What it offers appears under it in the sidebar.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agregar monta sus volúmenes en el Finder. Agregar como dispositivo sin procesar deja el disco sin montar, como /dev/rdiskN, para una máquina virtual."
+            "value": "Agrega el dispositivo de almacenamiento que ofrece tus destinos iSCSI o subsistemas NVMe/TCP. Lo que ofrece aparece debajo de él en la barra lateral."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“添加”会在 Finder 中挂载其卷。“作为原始设备添加”不挂载磁盘，只以 /dev/rdiskN 的形式提供给虚拟机。"
-          }
-        }
-      }
-    },
-    "Added": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agregado"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已添加"
+            "value": "添加提供 iSCSI 目标或 NVMe/TCP 子系统的存储设备。它提供的内容会显示在边栏中该设备的下方。"
           }
         }
       }
@@ -563,6 +621,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "地址"
+          }
+        }
+      }
+    },
+    "Address:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dirección:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地址："
           }
         }
       }
@@ -615,6 +689,22 @@
         }
       }
     },
+    "Ask Now": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consultar ahora"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即查询"
+          }
+        }
+      }
+    },
     "Ask the target which %@ it has.": {
       "localizations": {
         "es": {
@@ -647,6 +737,54 @@
         }
       }
     },
+    "Asking what it offers": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consultando lo que ofrece"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在查询其提供的内容"
+          }
+        }
+      }
+    },
+    "Asking what it offers…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consultando lo que ofrece…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在查询其提供的内容…"
+          }
+        }
+      }
+    },
+    "At login:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al iniciar sesión:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时："
+          }
+        }
+      }
+    },
     "Attach": {
       "localizations": {
         "es": {
@@ -663,18 +801,18 @@
         }
       }
     },
-    "Attach a target to open a session.": {
+    "Attach as a Raw Device": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conecta un destino para abrir una sesión."
+            "value": "Conectar como dispositivo sin procesar"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "挂载一个存储目标即可建立连接。"
+            "value": "以原始设备挂载"
           }
         }
       }
@@ -771,6 +909,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "这些磁盘使用目标编辑前的地址、名称或 LUN 挂载，或其对应目标已被移除。"
+          }
+        }
+      }
+    },
+    "Attaches": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se conecta"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动挂载"
           }
         }
       }
@@ -903,6 +1057,22 @@
         }
       }
     },
+    "Automatic": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automática"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
     "Automatic (macOS chooses)": {
       "localizations": {
         "es": {
@@ -963,6 +1133,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "块数量"
+          }
+        }
+      }
+    },
+    "By this Mac's host NQN": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con el NQN de host de esta Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过此 Mac 的主机 NQN"
+          }
+        }
+      }
+    },
+    "CHAP (%@)": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CHAP (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CHAP（%1$@）"
           }
         }
       }
@@ -1059,6 +1261,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "容量"
+          }
+        }
+      }
+    },
+    "Capacity %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capacidad: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "容量 %1$@"
+          }
+        }
+      }
+    },
+    "Capacity: %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capacidad: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "容量：%1$@"
           }
         }
       }
@@ -1255,6 +1489,38 @@
         }
       }
     },
+    "Commit writes:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Consolidar escrituras:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提交写入："
+          }
+        }
+      }
+    },
+    "Connect to the selected target and mount its volumes": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecta el destino seleccionado y monta sus volúmenes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接所选目标并装载其卷"
+          }
+        }
+      }
+    },
     "Connected — attached in another account, or still connecting — so the address, port, name and %@ can't change.": {
       "localizations": {
         "es": {
@@ -1267,6 +1533,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "目标已连接，可能正由另一账户挂载或仍在建立连接，因此无法更改地址、端口、名称和%1$@。"
+          }
+        }
+      }
+    },
+    "Connection": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conexión"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接"
           }
         }
       }
@@ -1315,6 +1597,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制"
+          }
+        }
+      }
+    },
+    "Could not attach at login": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo conectar al iniciar sesión"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时未能挂载"
           }
         }
       }
@@ -1411,6 +1709,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法将 LUN 提供为文件：%1$@"
+          }
+        }
+      }
+    },
+    "Couldn't ask what it offers": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo consultar lo que ofrece"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法查询其提供的内容"
+          }
+        }
+      }
+    },
+    "Couldn't ask what it offers: %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo consultar lo que ofrece: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法查询其提供的内容：%1$@"
           }
         }
       }
@@ -1607,6 +1937,38 @@
         }
       }
     },
+    "Detach its targets to change the address or port.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desconecta sus destinos para cambiar la dirección o el puerto."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先断开其目标，再更改地址或端口。"
+          }
+        }
+      }
+    },
+    "Detach its targets to remove it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desconecta sus destinos para eliminarlo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先断开其目标，再移除此服务器。"
+          }
+        }
+      }
+    },
     "Detach them — in each account that has one — and try again.": {
       "localizations": {
         "es": {
@@ -1619,6 +1981,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "请在所有连接了卷的账户中断开连接，然后重试。"
+          }
+        }
+      }
+    },
+    "Detach them, then edit the server. Nothing was saved.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desconéctalos y luego edita el servidor. No se guardó nada."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先断开这些目标，再编辑服务器。本次更改未保存。"
+          }
+        }
+      }
+    },
+    "Detach them, then remove the server. Nothing was removed.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desconéctalos y luego elimina el servidor. No se eliminó nada."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先断开这些目标，再移除服务器。未移除任何内容。"
           }
         }
       }
@@ -1651,6 +2045,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "断开已挂载的卷"
+          }
+        }
+      }
+    },
+    "Detach “%@”": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desconectar “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "断开“%1$@”"
           }
         }
       }
@@ -1703,6 +2113,22 @@
         }
       }
     },
+    "Device:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispositivo:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备："
+          }
+        }
+      }
+    },
     "Diagnostics": {
       "localizations": {
         "es": {
@@ -1751,18 +2177,18 @@
         }
       }
     },
-    "Discover": {
+    "Discovery sign-in:": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Descubrir"
+            "value": "Autenticación de descubrimiento:"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "发现设备"
+            "value": "发现时的身份验证："
           }
         }
       }
@@ -1847,6 +2273,22 @@
         }
       }
     },
+    "Doesn't attach": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se conecta"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不自动挂载"
+          }
+        }
+      }
+    },
     "Don't Quit": {
       "localizations": {
         "es": {
@@ -1911,18 +2353,18 @@
         }
       }
     },
-    "Edit %@": {
+    "Edit Server…": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Editar %@"
+            "value": "Editar servidor…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "编辑 %1$@"
+            "value": "编辑服务器…"
           }
         }
       }
@@ -1939,22 +2381,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "请编辑目标：填写主机名、IPv4 地址或不带方括号的 IPv6 地址，并将端口填入“端口”栏。"
-          }
-        }
-      }
-    },
-    "Edit “%@”": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Editar “%@”"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编辑“%1$@”"
           }
         }
       }
@@ -2003,6 +2429,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "推出并断开"
+          }
+        }
+      }
+    },
+    "Eject the selected target's volumes and disconnect from it": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expulsa los volúmenes del destino seleccionado y se desconecta de él"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推出所选目标的卷并断开连接"
           }
         }
       }
@@ -2083,6 +2525,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "目标端已启用"
+          }
+        }
+      }
+    },
+    "Encrypted and locked": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cifrado y bloqueado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加密且处于锁定状态"
+          }
+        }
+      }
+    },
+    "Encryption:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cifrado:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密："
           }
         }
       }
@@ -2199,18 +2673,18 @@
         }
       }
     },
-    "Everything the initiator sends and receives over the network, at the bottom of the Sessions screen. While this is on, the app asks for the numbers at the interval below, with the window closed too, so the chart has the last few minutes when you open it.": {
+    "Everything the initiator sends and receives over the network, in the Traffic window. While this is on, the app asks for the numbers at the interval below, with the window closed too, so the chart has the last few minutes when you open it.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Todo lo que el iniciador envía y recibe por la red, en la parte inferior de la pantalla Sesiones. Mientras esté activado, la app pide los datos con la frecuencia de abajo, también con la ventana cerrada, para que el gráfico ya tenga los últimos minutos al abrirla."
+            "value": "Todo lo que el iniciador envía y recibe por la red, en la ventana Tráfico. Mientras esté activado, la app pide los datos con la frecuencia de abajo, también con la ventana cerrada, para que el gráfico ya tenga los últimos minutos al abrirla."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在“连接状态”屏幕底部显示发起端通过网络发送和接收的全部数据。开启后，即使窗口已关闭，应用也会按下方的间隔获取数据，因此打开窗口时图表已包含最近几分钟的记录。"
+            "value": "在“流量”窗口中显示发起端通过网络发送和接收的全部数据。开启后，即使窗口已关闭，应用也会按下方的间隔获取数据，因此打开窗口时图表已包含最近几分钟的记录。"
           }
         }
       }
@@ -2259,6 +2733,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "所选接口不存在或没有可用路由时，改用 macOS 选择的接口；下次重连时会再次尝试原接口。"
+          }
+        }
+      }
+    },
+    "File system:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sistema de archivos:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件系统："
           }
         }
       }
@@ -2327,6 +2817,22 @@
         }
       }
     },
+    "Finish setup before adding servers": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Termina la configuración inicial antes de agregar servidores"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先完成初始设置，再添加服务器"
+          }
+        }
+      }
+    },
     "Finish setup before adding targets": {
       "localizations": {
         "es": {
@@ -2371,6 +2877,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "强制推出"
+          }
+        }
+      }
+    },
+    "Free: %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Libre: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可用：%1$@"
           }
         }
       }
@@ -2519,6 +3041,38 @@
         }
       }
     },
+    "It is saved. Add Anyway keeps it, to be asked again later; Cancel removes it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ya está guardado. Agregar de todos modos lo conserva para consultarlo más tarde; Cancelar lo elimina."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器已保存。“仍然添加”会保留它，以便稍后再次查询；“取消”会将其移除。"
+          }
+        }
+      }
+    },
+    "It may have been removed or renamed on the storage device, or this Mac may no longer be allowed to see it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puede que se haya eliminado o renombrado en el dispositivo de almacenamiento, o que esta Mac ya no tenga permiso para verlo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它可能已在存储设备上被移除或重命名，或者此 Mac 已无权访问它。"
+          }
+        }
+      }
+    },
     "It may still be starting up. Try again shortly.": {
       "localizations": {
         "es": {
@@ -2531,6 +3085,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "设备可能仍在启动，请稍后重试。"
+          }
+        }
+      }
+    },
+    "It was saved already, and stays saved either way.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ya estaba guardado y seguirá guardado en cualquier caso."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此服务器之前已保存，无论如何都会保留。"
           }
         }
       }
@@ -2551,6 +3121,22 @@
         }
       }
     },
+    "Its address and port can't change while these are attached: %@. Moving a server moves its targets, and the app finds their mounted volumes by their address.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Su dirección y su puerto no pueden cambiar mientras estos estén conectados: %@. Mover un servidor mueve sus destinos, y la app encuentra sus volúmenes montados a partir de su dirección."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下目标挂载期间，无法更改地址和端口：%1$@。移动服务器会同时移动其目标，而应用需要依靠地址定位它们已装载的卷。"
+          }
+        }
+      }
+    },
     "Its address, port, name or %@ can't change while it is attached: the app finds the mounted volume by them.": {
       "localizations": {
         "es": {
@@ -2563,6 +3149,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "挂载期间无法更改地址、端口、名称或%1$@，应用需要依靠这些信息定位已挂载的卷。"
+          }
+        }
+      }
+    },
+    "Its saved targets are removed with it, with their settings and saved CHAP secrets: %@. Nothing on the storage device changes.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sus destinos guardados se eliminan con él, junto con su configuración y sus secretos CHAP guardados: %@. No cambia nada en el dispositivo de almacenamiento."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其已保存的目标会一并移除，包括它们的设置和已保存的 CHAP 密钥：%1$@。不会更改存储设备上的任何内容。"
           }
         }
       }
@@ -2583,6 +3185,22 @@
         }
       }
     },
+    "Its settings are removed from this Mac. Nothing on the storage device changes.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Su configuración se elimina de esta Mac. No cambia nada en el dispositivo de almacenamiento."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅移除此 Mac 保存的服务器设置，不会更改存储设备上的任何内容。"
+          }
+        }
+      }
+    },
     "Its settings are removed from this Mac. Nothing on the target changes.": {
       "localizations": {
         "es": {
@@ -2595,6 +3213,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "仅移除此 Mac 保存的目标设置，不会更改目标设备。"
+          }
+        }
+      }
+    },
+    "Its settings stay here until you remove it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Su configuración se queda aquí hasta que lo elimines."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你移除之前，其设置会一直保留在此。"
           }
         }
       }
@@ -2695,6 +3329,22 @@
         }
       }
     },
+    "LUN:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LUN:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LUN："
+          }
+        }
+      }
+    },
     "LUNs": {
       "localizations": {
         "es": {
@@ -2723,6 +3373,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "稍后"
+          }
+        }
+      }
+    },
+    "Listed at:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrecido en:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供地址："
           }
         }
       }
@@ -2759,6 +3425,38 @@
         }
       }
     },
+    "Local cache:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caché local:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地缓存："
+          }
+        }
+      }
+    },
+    "Locked": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloqueado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已锁定"
+          }
+        }
+      }
+    },
     "Measuring…": {
       "localizations": {
         "es": {
@@ -2775,6 +3473,70 @@
         }
       }
     },
+    "Mount": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Montar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "装载"
+          }
+        }
+      }
+    },
+    "Mount it once in Disk Utility, which asks for its password, and tick “Remember this password in my keychain”. From then on this app unlocks it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Móntalo una vez en Utilidad de Discos, que te pedirá la contraseña, y marca “Recordar esta contraseña en mi llavero”. A partir de entonces, esta app lo desbloquea."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在“磁盘工具”中装载一次，按提示输入密码并勾选“在我的钥匙串中记住此密码”。此后此应用会自动将其解锁。"
+          }
+        }
+      }
+    },
+    "Mount point:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Punto de montaje:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "装载点："
+          }
+        }
+      }
+    },
+    "Mount the selected volume, or every unmounted volume of the selected target": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monta el volumen seleccionado, o todos los volúmenes sin montar del destino seleccionado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "装载所选卷，或所选目标中所有未装载的卷"
+          }
+        }
+      }
+    },
     "Mounted at": {
       "localizations": {
         "es": {
@@ -2787,6 +3549,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "挂载位置"
+          }
+        }
+      }
+    },
+    "Mounted at %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Montado en %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已装载于 %1$@"
+          }
+        }
+      }
+    },
+    "Mounted at:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Montado en:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "装载位置："
+          }
+        }
+      }
+    },
+    "Mounting “%@”": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo montar “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在装载“%1$@”"
           }
         }
       }
@@ -2906,6 +3716,22 @@
         }
       }
     },
+    "Namespace ID:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID de espacio de nombres:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命名空间 ID："
+          }
+        }
+      }
+    },
     "Negotiated": {
       "localizations": {
         "es": {
@@ -2954,6 +3780,38 @@
         }
       }
     },
+    "Network:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Red:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络："
+          }
+        }
+      }
+    },
+    "Never": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nunca"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从不"
+          }
+        }
+      }
+    },
     "Never uses another interface — not Wi-Fi, not a VPN. If this one is unavailable, the connection fails.": {
       "localizations": {
         "es": {
@@ -2986,34 +3844,50 @@
         }
       }
     },
-    "No %@ targets": {
+    "No CHAP": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay destinos %@"
+            "value": "Sin CHAP"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚无 %1$@ 目标"
+            "value": "不使用 CHAP"
           }
         }
       }
     },
-    "No Active Sessions": {
+    "No Selection": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay sesiones activas"
+            "value": "Sin selección"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前没有活动连接"
+            "value": "未选择任何项目"
+          }
+        }
+      }
+    },
+    "No Servers": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay servidores"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有服务器"
           }
         }
       }
@@ -3030,22 +3904,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚无存储目标"
-          }
-        }
-      }
-    },
-    "No Targets Offered": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No se ofrece ningún destino"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未发现可用目标"
           }
         }
       }
@@ -3082,6 +3940,38 @@
         }
       }
     },
+    "None": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ninguna"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无"
+          }
+        }
+      }
+    },
+    "Not asked what it offers yet.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aún no se ha consultado lo que ofrece."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未查询其提供的内容。"
+          }
+        }
+      }
+    },
     "Not attached as a disk": {
       "localizations": {
         "es": {
@@ -3094,6 +3984,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "未作为磁盘挂载"
+          }
+        }
+      }
+    },
+    "Not mounted": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin montar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未装载"
           }
         }
       }
@@ -3130,6 +4036,38 @@
         }
       }
     },
+    "Not saved on this Mac. Attach saves it with the server's network and sign-in settings, then attaches it; Edit… lets you choose its settings first.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No está guardado en esta Mac. Conectar lo guarda con la configuración de red y de autenticación del servidor y luego lo conecta; Editar… te permite elegir su configuración antes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未保存在此 Mac 上。“挂载”会使用服务器的网络和身份验证设置保存它，然后将其挂载；“编辑…”可让你先选择它的设置。"
+          }
+        }
+      }
+    },
+    "Nothing can be attached until it is finished.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se puede conectar nada hasta que termine."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成之前无法挂载任何目标。"
+          }
+        }
+      }
+    },
     "Nothing on the disk is mounted on this Mac. It appears only as /dev/rdiskN, for a virtual machine or another app that uses the whole disk. A flush sent to the device does not reach the target, so Commit writes above is what keeps its writes safe. Takes effect the next time it is attached.": {
       "localizations": {
         "es": {
@@ -3142,6 +4080,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "此 Mac 不会挂载磁盘上的任何内容。它只以 /dev/rdiskN 的形式出现，供虚拟机或使用整个磁盘的其他应用使用。发送到该设备的缓存刷新请求不会到达目标，因此写入安全取决于上方的“提交写入”设置。下次挂载时生效。"
+          }
+        }
+      }
+    },
+    "Nothing yet": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada todavía"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无"
           }
         }
       }
@@ -3178,6 +4132,118 @@
         }
       }
     },
+    "Offered by “%@”, not saved on this Mac": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrecido por “%@”, no guardado en esta Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由“%1$@”提供，尚未保存在此 Mac 上"
+          }
+        }
+      }
+    },
+    "Offers %lld subsystems.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrece %lld subsistemas."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供 %1$lld 个子系统。"
+          }
+        }
+      }
+    },
+    "Offers %lld targets.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrece %lld destinos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供 %1$lld 个目标。"
+          }
+        }
+      }
+    },
+    "Offers 1 subsystem.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrece 1 subsistema."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供 1 个子系统。"
+          }
+        }
+      }
+    },
+    "Offers 1 target.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrece 1 destino."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供 1 个目标。"
+          }
+        }
+      }
+    },
+    "Offers no subsystems to this Mac.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No ofrece ningún subsistema a esta Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未向此 Mac 提供任何子系统。"
+          }
+        }
+      }
+    },
+    "Offers no targets to this Mac.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No ofrece ningún destino a esta Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未向此 Mac 提供任何目标。"
+          }
+        }
+      }
+    },
     "On (FUA on every write)": {
       "localizations": {
         "es": {
@@ -3190,6 +4256,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "已启用（每次写入均使用 FUA）"
+          }
+        }
+      }
+    },
+    "On every write": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En cada escritura"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次写入时"
           }
         }
       }
@@ -3222,6 +4304,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "在此 Mac 上"
+          }
+        }
+      }
+    },
+    "On “%@”": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位于“%1$@”"
           }
         }
       }
@@ -3274,6 +4372,54 @@
         }
       }
     },
+    "Open Settings…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Configuración…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开设置…"
+          }
+        }
+      }
+    },
+    "Open Setup": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Configuración inicial"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开初始设置"
+          }
+        }
+      }
+    },
+    "Open Setup and reinstall the background service.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre Configuración inicial y reinstala el servicio en segundo plano."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请打开“初始设置”，重新安装后台服务。"
+          }
+        }
+      }
+    },
     "Open System Settings": {
       "localizations": {
         "es": {
@@ -3302,6 +4448,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请打开“初始设置”，查看尚未完成的项目。"
+          }
+        }
+      }
+    },
+    "Optional": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opcional"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可选"
           }
         }
       }
@@ -3402,22 +4564,6 @@
         }
       }
     },
-    "Portal": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Portal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接地址"
-          }
-        }
-      }
-    },
     "Protocol": {
       "localizations": {
         "es": {
@@ -3430,6 +4576,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "协议"
+          }
+        }
+      }
+    },
+    "Protocol:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protocolo:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "协议："
           }
         }
       }
@@ -3462,6 +4624,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "请退出正在使用此卷中文件的应用，再尝试断开。打开此卷的 Finder 窗口和终端会话也会占用它。"
+          }
+        }
+      }
+    },
+    "Quit the apps using files on it — Finder windows and Terminal sessions inside it count — and unmount again.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cierra las apps que usan archivos en él —también cuentan las ventanas del Finder y las sesiones de Terminal dentro de él— y vuelve a desmontarlo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请退出正在使用其中文件的应用（包括打开此卷的 Finder 窗口和终端会话），然后再次卸载。"
           }
         }
       }
@@ -3514,6 +4692,22 @@
         }
       }
     },
+    "Raw device:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispositivo sin procesar:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始设备："
+          }
+        }
+      }
+    },
     "Re-check": {
       "localizations": {
         "es": {
@@ -3542,6 +4736,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新注册"
+          }
+        }
+      }
+    },
+    "Reading your servers": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron leer tus servidores"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取服务器"
+          }
+        }
+      }
+    },
+    "Reading your servers…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leyendo tus servidores…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在读取服务器…"
           }
         }
       }
@@ -3706,22 +4932,6 @@
         }
       }
     },
-    "Remove %@ Target": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eliminar destino %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移除 %1$@ 目标"
-          }
-        }
-      }
-    },
     "Remove Everything": {
       "localizations": {
         "es": {
@@ -3750,6 +4960,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部移除…"
+          }
+        }
+      }
+    },
+    "Remove Server": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar servidor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除服务器"
+          }
+        }
+      }
+    },
+    "Remove Server and %lld Targets": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar servidor y %lld destinos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除服务器及 %1$lld 个目标"
+          }
+        }
+      }
+    },
+    "Remove Server and Its Target": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar servidor y su destino"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除服务器及其目标"
+          }
+        }
+      }
+    },
+    "Remove Server…": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eliminar servidor…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除服务器…"
           }
         }
       }
@@ -3898,22 +5172,6 @@
         }
       }
     },
-    "Remove “%@”": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eliminar “%@”"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移除“%1$@”"
-          }
-        }
-      }
-    },
     "Remove “%@”?": {
       "localizations": {
         "es": {
@@ -3942,6 +5200,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除…"
+          }
+        }
+      }
+    },
+    "Removing a server removes its saved targets, and these are attached: %@.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al eliminar un servidor se eliminan sus destinos guardados, y estos están conectados: %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除服务器会同时移除其已保存的目标，而以下目标仍处于挂载状态：%1$@。"
           }
         }
       }
@@ -3978,18 +5252,18 @@
         }
       }
     },
-    "Reveal": {
+    "Retry": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar"
+            "value": "Reintentar"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 Finder 中显示"
+            "value": "重试"
           }
         }
       }
@@ -4022,6 +5296,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "保存"
+          }
+        }
+      }
+    },
+    "Saved here:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guardados aquí:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存："
           }
         }
       }
@@ -4090,18 +5380,18 @@
         }
       }
     },
-    "Searching…": {
+    "Saving…": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Buscando…"
+            "value": "Guardando…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在搜索…"
+            "value": "正在保存…"
           }
         }
       }
@@ -4122,18 +5412,18 @@
         }
       }
     },
-    "Select a %@ target to remove it": {
+    "Select a server, a target or a volume in the sidebar.": {
       "localizations": {
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Selecciona un destino %@ para eliminarlo"
+            "value": "Selecciona un servidor, un destino o un volumen en la barra lateral."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择一个 %1$@ 目标以移除"
+            "value": "请在边栏中选择服务器、目标或卷。"
           }
         }
       }
@@ -4170,6 +5460,22 @@
         }
       }
     },
+    "Servers can't be added or asked what they offer until it is reinstalled. Your saved targets still attach.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pueden agregar servidores ni consultar lo que ofrecen hasta que se reinstale. Tus destinos guardados se siguen conectando."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新安装之前，无法添加服务器或查询其提供的内容。已保存的目标仍可挂载。"
+          }
+        }
+      }
+    },
     "Session recoveries": {
       "localizations": {
         "es": {
@@ -4182,22 +5488,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "连接恢复次数"
-          }
-        }
-      }
-    },
-    "Sessions": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sesiones"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "连接状态"
           }
         }
       }
@@ -4266,6 +5556,22 @@
         }
       }
     },
+    "Setup needs attention": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La configuración inicial requiere atención"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初始设置需要处理"
+          }
+        }
+      }
+    },
     "Show": {
       "localizations": {
         "es": {
@@ -4314,6 +5620,22 @@
         }
       }
     },
+    "Show the traffic chart": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muestra el gráfico de tráfico"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示流量图表"
+          }
+        }
+      }
+    },
     "Shows the icon as designed, without the rounded-square backdrop macOS adds. While the app is not running, this also needs its Dock extension allowed in Login Items & Extensions.": {
       "localizations": {
         "es": {
@@ -4326,6 +5648,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "按原设计显示图标，不加 macOS 附加的圆角方形底板。应用未运行时，还需要在“登录项与扩展”中允许其程序坞扩展。"
+          }
+        }
+      }
+    },
+    "Sign-in:": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autenticación:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "身份验证："
           }
         }
       }
@@ -4374,6 +5712,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "部分内容未能移除。"
+          }
+        }
+      }
+    },
+    "Space used": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espacio usado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用空间"
           }
         }
       }
@@ -4490,22 +5844,6 @@
         }
       }
     },
-    "Targets": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Destinos"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "存储目标"
-          }
-        }
-      }
-    },
     "That is an NVMe/TCP subsystem name. Add it under NVMe/TCP instead.": {
       "localizations": {
         "es": {
@@ -4602,6 +5940,54 @@
         }
       }
     },
+    "The background service is from an older version": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El servicio en segundo plano es de una versión anterior"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务来自旧版本"
+          }
+        }
+      }
+    },
+    "The background service is from an older version of the app, and doesn't keep servers.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El servicio en segundo plano es de una versión anterior de la app y no guarda servidores."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务来自旧版应用，不支持保存服务器。"
+          }
+        }
+      }
+    },
+    "The background service is from an older version, so this server can't be asked what it offers. Its saved targets are listed regardless.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El servicio en segundo plano es de una versión anterior, así que no se puede consultar lo que ofrece este servidor. Sus destinos guardados se muestran de todos modos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台服务来自旧版本，因此无法查询此服务器提供的内容。其已保存的目标仍会列出。"
+          }
+        }
+      }
+    },
     "The background service is unregistered and the filesystem extension is turned off. An iscsictl link is removed if this app added one, which needs an administrator's password.": {
       "localizations": {
         "es": {
@@ -4614,6 +6000,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "将注销后台服务并停用文件系统扩展。若此应用创建过 iscsictl 链接，也会将其移除；此步骤需要管理员密码。"
+          }
+        }
+      }
+    },
+    "The background service needs updating before servers can be added. Open Setup to reinstall it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hay que actualizar el servicio en segundo plano antes de poder agregar servidores. Abre Configuración inicial para reinstalarlo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要先更新后台服务才能添加服务器。请打开“初始设置”重新安装。"
+          }
+        }
+      }
+    },
+    "The background service needs updating before servers can be edited. Open Setup to reinstall it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hay que actualizar el servicio en segundo plano antes de poder editar servidores. Abre Configuración inicial para reinstalarlo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要先更新后台服务才能编辑服务器。请打开“初始设置”重新安装。"
           }
         }
       }
@@ -4646,22 +6064,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "与存储目标的连接可能已中断，请重试。"
-          }
-        }
-      }
-    },
-    "The device answered, but is not offering any targets to this initiator.": {
-      "localizations": {
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "El dispositivo respondió, pero no ofrece ningún destino a este iniciador."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设备已响应，但没有向此发起端提供任何目标。"
           }
         }
       }
@@ -4934,6 +6336,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "目标未提供任何%1$@。"
+          }
+        }
+      }
+    },
+    "The traffic chart is turned off.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El gráfico de tráfico está desactivado."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流量图表已关闭。"
           }
         }
       }
@@ -5242,6 +6660,54 @@
         }
       }
     },
+    "Unmount": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desmontar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卸载"
+          }
+        }
+      }
+    },
+    "Unmount the selected volume, or every volume of the selected target. The disk stays attached.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desmonta el volumen seleccionado, o todos los volúmenes del destino seleccionado. El disco sigue conectado."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卸载所选卷，或所选目标的所有卷。磁盘仍保持挂载。"
+          }
+        }
+      }
+    },
+    "Unmounting “%@”": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo desmontar “%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在卸载“%1$@”"
+          }
+        }
+      }
+    },
     "Unregister": {
       "localizations": {
         "es": {
@@ -5318,6 +6784,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "请使用下方原始响应中提供的地址。"
+          }
+        }
+      }
+    },
+    "Used to ask the server what it offers, and given to each target added from it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se usa para consultar lo que ofrece el servidor, y se aplica a cada destino que se agregue desde él."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于查询服务器提供的内容，并会应用到从该服务器添加的每个目标。"
+          }
+        }
+      }
+    },
+    "Used: %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usado: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用：%1$@"
           }
         }
       }
@@ -5654,6 +7152,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "原子替换"
+          }
+        }
+      }
+    },
+    "attached": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "conectado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已挂载"
           }
         }
       }
@@ -6224,6 +7738,22 @@
         }
       }
     },
+    "macOS reported a problem with “%@”: %@": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS informó de un problema con “%1$@”: %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 报告“%1$@”出现问题：%2$@"
+          }
+        }
+      }
+    },
     "macOS started the background service from %@ again instead of this copy. Remove or clean up that copy, then quit and reopen this app.": {
       "localizations": {
         "es": {
@@ -6268,6 +7798,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "macOS 的扩展列表中没有此模块，本机测试挂载也失败了：%1$@"
+          }
+        }
+      }
+    },
+    "mounted": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "montado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已装载"
           }
         }
       }
@@ -6323,6 +7869,22 @@
         }
       }
     },
+    "not attached": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no conectado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未挂载"
+          }
+        }
+      }
+    },
     "not installed": {
       "localizations": {
         "es": {
@@ -6335,6 +7897,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "未安装"
+          }
+        }
+      }
+    },
+    "not mounted": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sin montar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未装载"
           }
         }
       }
@@ -7149,6 +8727,54 @@
         }
       }
     },
+    "“%@”": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”"
+          }
+        }
+      }
+    },
+    "“%@” has targets in use": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” tiene destinos en uso"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”有目标正在使用"
+          }
+        }
+      }
+    },
+    "“%@” is already saved at this address.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” ya está guardado en esta dirección."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”已使用此地址保存。"
+          }
+        }
+      }
+    },
     "“%@” is connected but not formatted": {
       "localizations": {
         "es": {
@@ -7177,6 +8803,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "“%1$@”已连接，但没有挂载任何卷"
+          }
+        }
+      }
+    },
+    "“%@” is encrypted and locked, and no password saved on this Mac unlocks it.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” está cifrado y bloqueado, y ninguna contraseña guardada en esta Mac lo desbloquea."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”已加密且处于锁定状态，此 Mac 上保存的密码均无法将其解锁。"
           }
         }
       }
@@ -7213,6 +8855,22 @@
         }
       }
     },
+    "“%@” is in use, so it was not unmounted.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” está en uso, así que no se desmontó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”正在使用中，无法卸载。"
+          }
+        }
+      }
+    },
     "“%@” is not an address the target can be reached at.": {
       "localizations": {
         "es": {
@@ -7225,6 +8883,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法通过“%1$@”访问存储目标。"
+          }
+        }
+      }
+    },
+    "“%@” lists its targets as “%@”, and this target signs in as “%@”.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” muestra sus destinos al usuario “%2$@”, y este destino se autentica como “%3$@”."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”以“%2$@”身份列出其目标，而此目标以“%3$@”身份验证。"
+          }
+        }
+      }
+    },
+    "“%@” lists its targets as “%@”, and this target signs in without CHAP.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” muestra sus destinos al usuario “%2$@”, y este destino se autentica sin CHAP."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”以“%2$@”身份列出其目标，而此目标未使用 CHAP 身份验证。"
+          }
+        }
+      }
+    },
+    "“%@” no longer lists this subsystem": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” ya no muestra este subsistema"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”已不再列出此子系统"
+          }
+        }
+      }
+    },
+    "“%@” no longer lists this target": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” ya no muestra este destino"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”已不再列出此目标"
           }
         }
       }
