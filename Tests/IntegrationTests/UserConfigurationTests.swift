@@ -445,4 +445,14 @@ struct UserConfigurationTests {
         try TargetStore.write([], to: root.account(bob).targetsURL)
         #expect(root.account(alice).otherAccountsWithTargets() == 0)
     }
+
+    /// A server saved before any target is still something Uninstall kept.
+    @Test func anAccountWithOnlyServersIsCounted() async throws {
+        let root = try makeRoot()
+        try TargetStore.write([], to: root.account(bob).targetsURL)
+        try ServerStore.write(
+            [ServerRecord(id: "s", host: "nas.local", port: 3260, isNVMe: false)],
+            to: root.account(bob).serversURL)
+        #expect(root.account(alice).otherAccountsWithTargets() == 1)
+    }
 }

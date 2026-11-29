@@ -60,15 +60,22 @@ public struct UserConfiguration: Sendable {
         directory.appendingPathComponent("targets.json")
     }
 
-    /// Accounts other than this one with at least one saved target. A count:
+    public var serversURL: URL {
+        directory.appendingPathComponent("servers.json")
+    }
+
+    /// Accounts other than this one with at least one saved target or server. A count:
     /// Uninstall needs to say that something was kept, not whose it was.
     public func otherAccountsWithTargets() -> Int {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.users.path)) ?? []
         return names.filter { name in
             guard name != String(uid) else { return false }
-            let file = root.users.appendingPathComponent(name, isDirectory: true)
-                .appendingPathComponent("targets.json")
-            return (try? TargetStore.decode(contentsOf: file))?.isEmpty == false
+            let account = root.users.appendingPathComponent(name, isDirectory: true)
+            let targets = (try? TargetStore.decode(
+                contentsOf: account.appendingPathComponent("targets.json")))
+            let servers = (try? ServerStore.decode(
+                contentsOf: account.appendingPathComponent("servers.json")))
+            return targets?.isEmpty == false || servers?.isEmpty == false
         }.count
     }
 
