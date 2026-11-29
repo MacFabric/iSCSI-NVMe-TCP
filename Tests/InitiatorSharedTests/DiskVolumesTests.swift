@@ -224,4 +224,47 @@ struct DiskVolumesTests {
         #expect(UnmountOutcome.after(isOurVolume: true, isRawDevice: false,
                                      deviceStillAttached: false) == .detachTheRest)
     }
+
+    // MARK: - Asking hdiutil whether the disk is still there
+
+    private func hdiutilInfo(_ root: [String: Any]) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: root, format: .xml, options: 0)
+    }
+
+    @Test("hdiutil's image list says whether the image is attached")
+    func imageListedReadsTheList() throws {
+        let info = try hdiutilInfo(["images": [
+            ["image-path": "/cache/a/lun0.img",
+             "system-entities": [["dev-entry": "/dev/disk8"]]],
+            ["image-path": "/other.dmg"],
+        ]])
+        #expect(UnmountOutcome.imageListed("/cache/a/lun0.img", hdiutilInfo: info) == true)
+        #expect(UnmountOutcome.imageListed("/cache/b/lun0.img", hdiutilInfo: info) == false)
+        // Nothing attached at all is an answer too: gone.
+        #expect(UnmountOutcome.imageListed("/cache/a/lun0.img",
+                                           hdiutilInfo: try hdiutilInfo(["images": []])) == false)
+    }
+
+    /// No answer says nothing either way, so it must not read as "gone".
+    @Test("an unreadable hdiutil answer is no answer")
+    func imageListedWithoutAnAnswer() throws {
+        for info in [Data(), Data("not a plist".utf8),
+                     try hdiutilInfo(["framework": "x"]),
+                     try hdiutilInfo(["images": "not a list"])] {
+            #expect(UnmountOutcome.imageListed("/cache/a/lun0.img", hdiutilInfo: info) == nil)
+        }
+    }
+
+    /// A probe that failed — hdiutil did not run, exited non-zero, or
+    /// answered nothing readable — would otherwise detach a disk in use, with
+    /// its other volumes and its session, on a mere Unmount.
+    @Test("a probe that did not answer counts as the disk still attached")
+    func noAnswerIsStillAttached() {
+        #expect(UnmountOutcome.deviceStillAttached(imageListed: nil) == true)
+        #expect(UnmountOutcome.deviceStillAttached(imageListed: true) == true)
+        #expect(UnmountOutcome.deviceStillAttached(imageListed: false) == false)
+        #expect(UnmountOutcome.after(isOurVolume: true, isRawDevice: false,
+                                     deviceStillAttached: UnmountOutcome.deviceStillAttached(
+                                        imageListed: nil)) == .refreshVolumes)
+    }
 }

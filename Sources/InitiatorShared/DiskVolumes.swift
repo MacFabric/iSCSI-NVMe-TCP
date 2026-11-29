@@ -123,4 +123,23 @@ public enum UnmountOutcome: Equatable, Sendable {
         guard isOurVolume, !isRawDevice else { return .ignore }
         return deviceStillAttached ? .refreshVolumes : .detachTheRest
     }
+
+    /// Whether `hdiutil info -plist`'s answer lists the image at `path`.
+    /// nil when it is no readable answer — not a property list, or without
+    /// an `images` list — which says nothing either way.
+    public static func imageListed(_ path: String, hdiutilInfo: Data) -> Bool? {
+        guard let root = try? PropertyListSerialization.propertyList(from: hdiutilInfo, format: nil)
+                as? [String: Any],
+              let images = root["images"] as? [[String: Any]] else { return nil }
+        return images.contains { $0["image-path"] as? String == path }
+    }
+
+    /// `after`'s `deviceStillAttached`, from `imageListed` — nil also when
+    /// `hdiutil` did not run or exited non-zero. Only an image list that was
+    /// read and does not hold the image means the disk is gone: a probe that
+    /// failed is no evidence, and taking it for one detaches a disk in use,
+    /// its other volumes and its session with it, on a mere Unmount.
+    public static func deviceStillAttached(imageListed: Bool?) -> Bool {
+        imageListed ?? true
+    }
 }
