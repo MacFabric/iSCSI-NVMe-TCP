@@ -818,7 +818,7 @@ The app's mount, unmount, eject and detach lines are category `attach`.
 
 **The traffic window**
 
-38. **Opening it.** From the toolbar, Window → Traffic (⌘⇧T) and the
+38. **Opening it.** From Window → Traffic (⌘⇧T) and the
     drop-down. *Expected:* a small window floating above other apps',
     without taking the keyboard from the app in front; not opened at launch
     and not restored after a relaunch. With the chart off in Settings it says

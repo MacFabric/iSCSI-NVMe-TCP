@@ -1,8 +1,9 @@
 //
 //  MainToolbar.swift
 //  Attach, Mount, Unmount and Detach, each enabled only when it applies to
-//  the sidebar's selection (`ToolbarActions`), and Traffic at the trailing
-//  end.
+//  the sidebar's selection (`ToolbarActions`). Mount and Unmount share one
+//  button. The traffic window opens from the Window menu and the menu bar
+//  drop-down, not from here.
 //
 
 import InitiatorShared
@@ -18,10 +19,12 @@ struct MainToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        // What pushes the items to the trailing edge. With the window's title
-        // removed nothing else fills the leading side, and on the test VM
-        // (build 60.5) they sat against the sidebar.
-        ToolbarSpacer(.flexible, placement: .primaryAction)
+        // At the trailing end with each title under its glyph, as Disk
+        // Utility has its own. The window's title holds the leading side:
+        // with it removed these sat against the sidebar, and a flexible
+        // spacer did not move them (test VM, builds 60.5 and 60.7). The
+        // titles under the glyphs are the window's toolbar label style
+        // (iSCSIApp.swift), so the labels here choose nothing.
         ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .attach)
         }
@@ -33,12 +36,6 @@ struct MainToolbar: ToolbarContent {
         }
         ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .detach)
-        }
-        // All four at the trailing end, as Disk Utility has its own, with
-        // each title under its glyph: that is the window's toolbar label
-        // style (iSCSIApp.swift), so the labels here choose nothing.
-        ToolbarItem(placement: .primaryAction) {
-            TrafficButton()
         }
     }
 }
@@ -105,19 +102,5 @@ private struct ActionButton: View {
         }
         .disabled(!enabled)
         .help(help(kind))
-    }
-}
-
-/// Opens the traffic window.
-private struct TrafficButton: View {
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        Button {
-            TrafficWindow.open(with: openWindow)
-        } label: {
-            Label(String(localized: "Traffic"), systemImage: "chart.xyaxis.line")
-        }
-        .help(String(localized: "Show the traffic chart"))
     }
 }

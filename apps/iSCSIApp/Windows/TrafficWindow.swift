@@ -5,8 +5,8 @@
 //  and is not restored, for the same reason the main window is not: a login
 //  launch shows nothing (see iSCSIApp.swift).
 //
-//  Opened from the main window's toolbar, the Window menu (⌘⇧T) and the menu
-//  bar drop-down, each through `TrafficWindow.open`.
+//  Opened from the Window menu (⌘⇧T) and the menu bar drop-down, each
+//  through `TrafficWindow.open`.
 //
 
 import AppKit

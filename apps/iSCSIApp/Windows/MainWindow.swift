@@ -53,9 +53,6 @@ struct MainWindow: View {
                 }
         }
         .toolbar { MainToolbar(model: model, selection: selection) }
-        // The sketch in the design has no title in the toolbar, and the
-        // four actions want its room at the window's minimum width.
-        .toolbar(removing: .title)
         .focusedSceneValue(\.mainWindowSheet, $sheet)
         // A row that went away takes its selection with it, so the detail
         // pane and the toolbar never act on something the sidebar no longer
