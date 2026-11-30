@@ -60,6 +60,13 @@ whole-hfs — an HFS+ file system on the whole disk, no partition map, mounted:
     hdiutil attach -nomount whole.dmg
     diskutil mount disk20
 
+starved.list.plist — a `diskutil list -plist` that exited 0 listing no disks
+at all, one of several hundred runs back to back on the macOS 27.2.1 test VM
+(2026-11-29) while a disk image was attached. Runs like it log no "Disks
+appeared": they finish before storagekitd has handed them the disks.
+Recorded as JSON and converted with `plutil -convert xml1`, which gives the
+335 bytes the capture had. There is no APFS listing to pair with it.
+
 What the captures say, which the parser depends on:
 
 - Neither listing names a file system. A partition's `Content` is its

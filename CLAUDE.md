@@ -309,9 +309,11 @@ LUN ──► shared-memory ring ──► iSCSIDext virtual SCSI HBA       (Bac
   and nothing more). A disk with every volume unmounted is still attached, for
   the sidebar, auto-attach, the update guard and the menu bar alike. Volumes
   are read from `diskutil list -plist` and `apfs list -plist` (`DiskVolumes`),
-  following an APFS container to its synthesized disk; a listing that cannot
-  be read keeps the last list, since an empty one would say nothing is
-  mounted. **A volume going away detaches nothing by itself**: on an unmount
+  following an APFS container to its synthesized disk. A listing that cannot
+  be read, or has no answer for the disk, is no answer: `diskutil list`
+  now and then exits 0 listing no disks at all. The app then keeps the last
+  list or lists what `hdiutil` reports mounted, since an empty one would say
+  nothing is mounted. **A volume going away detaches nothing by itself**: on an unmount
   notification the app asks `hdiutil info -plist` whether the image is still
   listed. Gone — a Finder eject of a disk image — takes the layers beneath it
   down as before, forced case included; still there changes only the volume

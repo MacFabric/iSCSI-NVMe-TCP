@@ -14,9 +14,18 @@ struct DiskVolumesTests {
         return try Data(contentsOf: url)
     }
 
-    private func volumes(_ name: String, onDisk disk: String = "disk20") throws -> [VolumeInfo] {
+    private func volumes(_ name: String, onDisk disk: String = "disk20") throws -> [VolumeInfo]? {
         DiskVolumes.volumes(onDisk: disk, list: try fixture("\(name).list"),
                             apfsList: try fixture("\(name).apfs"))
+    }
+
+    /// `list` with one more whole disk, with nothing on it, listed first.
+    private func addingDisk(_ identifier: String, to list: Data) throws -> Data {
+        try editing(list) { root in
+            let disks = try #require(root["AllDisksAndPartitions"] as? [[String: Any]])
+            root["AllDisksAndPartitions"] = [["DeviceIdentifier": identifier, "Content": "",
+                                              "Size": 314_572_800, "OSInternal": false]] + disks
+        }
     }
 
     /// A fixture with one change, made through the plist's own structure.
@@ -62,7 +71,7 @@ struct DiskVolumesTests {
 
     @Test("a locked volume is listed, as locked and unmounted")
     func aLockedVolumeIsListedAsLockedAndUnmounted() throws {
-        let found = try volumes("apfs-locked")
+        let found = try #require(try volumes("apfs-locked"))
         #expect(found.map(\.device) == ["disk21s1", "disk21s2", "disk21s3"])
         let locked = try #require(found.first { $0.device == "disk21s3" })
         #expect(locked.isLocked)
@@ -74,7 +83,7 @@ struct DiskVolumesTests {
 
     @Test("the partition map, EFI, the APFS physical store and the container are not volumes")
     func partitionMapAndEFIAndContainerEntriesAreNotVolumes() throws {
-        let devices = try volumes("apfs-multi").map(\.device)
+        let devices = try #require(try volumes("apfs-multi")).map(\.device)
         for plumbing in ["disk20", "disk20s1", "disk20s2", "disk21"] {
             #expect(!devices.contains(plumbing), "\(plumbing) is not a volume")
         }
@@ -83,18 +92,37 @@ struct DiskVolumesTests {
     @Test("APFS volumes with system roles (VM, Preboot) are not listed")
     func systemRoleVolumesAreNotListed() throws {
         // disk21s4 is Swap (role VM), disk21s5 is Boot (role Preboot).
-        #expect(try volumes("apfs-roles").map(\.device) == ["disk21s1", "disk21s2", "disk21s3"])
+        #expect(try volumes("apfs-roles")?.map(\.device) == ["disk21s1", "disk21s2", "disk21s3"])
     }
 
     /// Without the APFS listing nothing says which volume is locked or is
-    /// system plumbing; listing them anyway would offer Mount on a locked
-    /// volume as if it were not.
-    @Test("APFS volumes are not listed when the APFS listing does not describe their container")
+    /// system plumbing. Listing them anyway would offer Mount on a locked
+    /// volume as if it were not; listing none would say nothing is there,
+    /// and an `apfs list` that ran before the disks reached it describes
+    /// no container at all, as `list` can name no disk (`aListingWithoutTheDisk`).
+    @Test("an APFS container the APFS listing does not describe is no answer")
     func apfsVolumesNeedTheAPFSListing() throws {
         let list = try fixture("apfs-multi.list")
-        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: Data("x".utf8)).isEmpty)
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: Data("x".utf8)) == nil)
         #expect(DiskVolumes.volumes(onDisk: "disk20", list: list,
-                                    apfsList: try fixture("blank.apfs")).isEmpty)
+                                    apfsList: try fixture("blank.apfs")) == nil)
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: Data()) == nil)
+    }
+
+    /// A volume added between the two listings is in `list` and not yet in
+    /// the APFS listing. Its container is described, so the answer stands,
+    /// without the volume nothing yet says is unlocked.
+    @Test("a volume the described container does not yet have is left out")
+    func aVolumeTheAPFSListingDoesNotHaveYetIsLeftOut() throws {
+        let apfs = try editing(try fixture("apfs-multi.apfs")) { root in
+            var containers = try #require(root["Containers"] as? [[String: Any]])
+            var entries = try #require(containers[0]["Volumes"] as? [[String: Any]])
+            entries.removeLast()
+            containers[0]["Volumes"] = entries
+            root["Containers"] = containers
+        }
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: try fixture("apfs-multi.list"),
+                                    apfsList: apfs)?.map(\.device) == ["disk21s1"])
     }
 
     // MARK: - Partitions and whole disks
@@ -128,18 +156,37 @@ struct DiskVolumesTests {
         ])
     }
 
+    /// An answer, unlike a listing that does not have the disk.
     @Test("a blank disk has no volumes")
     func aBlankDiskHasNoVolumes() throws {
-        #expect(try volumes("blank").isEmpty)
+        #expect(try volumes("blank") == [])
     }
 
     @Test("another disk's volumes are not listed, even one whose name shares the prefix")
     func anotherDisksVolumesAreNotListed() throws {
-        #expect(try volumes("apfs-multi", onDisk: "disk7").isEmpty)
-        // disk20 and disk21 both start with disk2.
-        #expect(try volumes("apfs-multi", onDisk: "disk2").isEmpty)
-        #expect(try volumes("gpt-hfs", onDisk: "disk2").isEmpty)
-        #expect(try volumes("whole-hfs", onDisk: "disk2").isEmpty)
+        // disk20 and disk21 both start with disk2, here a disk with nothing on it.
+        for name in ["apfs-multi", "gpt-hfs", "whole-hfs"] {
+            let list = try addingDisk("disk2", to: try fixture("\(name).list"))
+            #expect(DiskVolumes.volumes(onDisk: "disk2", list: list,
+                                        apfsList: try fixture("\(name).apfs")) == [], "\(name)")
+        }
+    }
+
+    /// What VM 27 caught (macOS 27.2.1, build 60.9, 2026-11-29): `diskutil
+    /// list -plist` exited 0 with every list empty, about one run in 300,
+    /// when it ran before storagekitd had handed it the disks. Read as an
+    /// answer, it said a disk with a volume mounted had none, and the window
+    /// showed it attached with nothing mounted.
+    @Test("a listing that does not have the disk is no answer")
+    func aListingWithoutTheDisk() throws {
+        let starved = try fixture("starved.list")
+        for name in ["apfs-multi", "gpt-hfs", "whole-hfs", "blank"] {
+            #expect(DiskVolumes.volumes(onDisk: "disk20", list: starved,
+                                        apfsList: try fixture("\(name).apfs")) == nil, "\(name)")
+        }
+        // Other disks listed, this one not.
+        #expect(try volumes("apfs-multi", onDisk: "disk7") == nil)
+        #expect(try volumes("apfs-multi", onDisk: "/dev/disk7") == nil)
     }
 
     // MARK: - Names
@@ -150,12 +197,12 @@ struct DiskVolumesTests {
                                            index: 0) { $0["VolumeName"] = nil }
         let found = DiskVolumes.volumes(onDisk: "disk20", list: unnamed,
                                         apfsList: try fixture("gpt-hfs.apfs"))
-        #expect(found.map(\.name) == ["disk20s1"])
+        #expect(found?.map(\.name) == ["disk20s1"])
 
         let empty = try editingListEntry(try fixture("gpt-hfs.list"), disk: 0, key: "Partitions",
                                          index: 0) { $0["VolumeName"] = "" }
         #expect(DiskVolumes.volumes(onDisk: "disk20", list: empty,
-                                    apfsList: try fixture("gpt-hfs.apfs")).map(\.name) == ["disk20s1"])
+                                    apfsList: try fixture("gpt-hfs.apfs"))?.map(\.name) == ["disk20s1"])
     }
 
     @Test("an APFS volume missing from list's names takes APFS's, and then its device")
@@ -164,7 +211,7 @@ struct DiskVolumesTests {
         let list = try editingListEntry(try fixture("apfs-multi.list"), disk: 1, key: "APFSVolumes",
                                         index: 1) { $0["VolumeName"] = nil }
         let apfs = try fixture("apfs-multi.apfs")
-        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: apfs).map(\.name)
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: apfs)?.map(\.name)
                 == ["One", "Two"])
 
         let unnamed = try editing(apfs) { root in
@@ -174,20 +221,24 @@ struct DiskVolumesTests {
             containers[0]["Volumes"] = entries
             root["Containers"] = containers
         }
-        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: unnamed).map(\.name)
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: list, apfsList: unnamed)?.map(\.name)
                 == ["One", "disk21s2"])
     }
 
     // MARK: - Unreadable input
 
-    @Test("garbage input returns no volumes")
-    func garbageInputReturnsNoVolumes() throws {
+    /// Not "no volumes": the app keeps the list it had, or lists what
+    /// `hdiutil` reports mounted, rather than say nothing is mounted.
+    @Test("garbage input is no answer")
+    func garbageInputIsNoAnswer() throws {
         #expect(DiskVolumes.volumes(onDisk: "disk20", list: Data("x".utf8),
-                                    apfsList: Data("x".utf8)).isEmpty)
-        #expect(DiskVolumes.volumes(onDisk: "disk20", list: Data(), apfsList: Data()).isEmpty)
+                                    apfsList: Data("x".utf8)) == nil)
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: Data(), apfsList: Data()) == nil)
+        #expect(DiskVolumes.volumes(onDisk: "disk20", list: try fixture("starved.list"),
+                                    apfsList: Data()) == nil)
         // A partition needs only diskutil list.
         #expect(DiskVolumes.volumes(onDisk: "disk20", list: try fixture("gpt-hfs.list"),
-                                    apfsList: Data("x".utf8)).map(\.device) == ["disk20s1"])
+                                    apfsList: Data("x".utf8))?.map(\.device) == ["disk20s1"])
     }
 
     // MARK: - UnmountOutcome

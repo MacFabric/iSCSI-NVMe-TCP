@@ -497,10 +497,14 @@ final class AttachmentManager: ObservableObject {
     /// this change, and skipping would leave a volume shown mounted after it
     /// went. Three reads are plenty; the next refresh settles anything left.
     ///
-    /// When `diskutil` cannot be read the list stays as it was: an empty one
-    /// would say nothing is mounted, and a later Finder eject of a volume
-    /// still mounted could no longer be matched to its disk.
+    /// A read that gives no answer for the disk (`DiskVolumes.volumes`) is
+    /// read again too, within the same three: `diskutil list` now and then
+    /// lists no disks at all, and the next run does. When none answers, the
+    /// list stays as it was: an empty one would say nothing is mounted, and
+    /// a later Finder eject of a volume still mounted could no longer be
+    /// matched to its disk.
     private func refreshVolumes(tag: String) async {
+        var unanswered: String?
         for _ in 0 ..< 3 {
             guard let attachment = attachments.first(where: { $0.tag == tag }),
                   let device = attachment.device else { return }
@@ -513,9 +517,11 @@ final class AttachmentManager: ObservableObject {
                     device: device, ifNoneOf: volumes.compactMap(\.mountPoint)))
             }.value
             guard let read else {
-                attachLog.error("diskutil could not be read; keeping the volume list of \(device, privacy: .public) as it was")
-                return
+                attachLog.notice("diskutil gave no answer for \(device, privacy: .public)")
+                unanswered = device
+                continue
             }
+            unanswered = nil
             guard generation == attachmentsGeneration else { continue }
             guard let index = attachments.firstIndex(where: { $0.tag == tag }) else { return }
             attachments[index].volumes = read.volumes
@@ -524,6 +530,9 @@ final class AttachmentManager: ObservableObject {
             attachments[index].lockedVolumes = read.locked
             attachmentsGeneration &+= 1
             return
+        }
+        if let unanswered {
+            attachLog.error("diskutil gave no answer for \(unanswered, privacy: .public) in three reads; keeping its volume list as it was")
         }
     }
 
@@ -753,7 +762,7 @@ final class AttachmentManager: ObservableObject {
                 }
             } else {
                 // Never "nothing mounted" after a mount that worked.
-                attachLog.error("diskutil could not be read after attaching \(device, privacy: .public); listing what hdiutil reports mounted")
+                attachLog.error("diskutil gave no answer for \(device, privacy: .public) after attaching it; listing what hdiutil reports mounted")
                 (volumes, unidentified) = Self.mountedVolumes(at: probe.volumes)
             }
         }
@@ -1263,8 +1272,9 @@ final class AttachmentManager: ObservableObject {
     }
 
     /// The volumes on `device` (`/dev/diskN`) a person could mount, mounted
-    /// or not. nil when `diskutil` could not be read, which is not the same
-    /// as a disk with nothing on it.
+    /// or not. nil when `diskutil` could not be read or gave no answer for
+    /// the disk (`DiskVolumes.volumes`), which is not the same as a disk
+    /// with nothing on it.
     nonisolated private static func volumes(ofDevice device: String,
                                             in listings: (list: Data, apfs: Data)?) -> [VolumeInfo]? {
         guard let listings else { return nil }
@@ -1276,18 +1286,23 @@ final class AttachmentManager: ObservableObject {
         volumes(ofDevice: device, in: diskListings())
     }
 
-    /// `volumes(ofDevice:in:)`, or when `diskutil` cannot be read, what
-    /// `hdiutil` reports mounted (`mountedVolumes`), so that one failed read
-    /// does not make a mounted volume look like none — to the check before a
-    /// forced detach above all. A mounted volume whose device cannot be
-    /// named comes back among `unidentified`, not as a volume. When `hdiutil`
-    /// cannot be read either, both are empty: no answer, which reads exactly
-    /// like nothing mounted, and the check before a forced detach cannot
-    /// tell the two apart.
+    /// `volumes(ofDevice:in:)`, or when `diskutil` gives no answer for the
+    /// disk, what `hdiutil` reports mounted (`mountedVolumes`), so that one
+    /// failed read does not make a mounted volume look like none — to the
+    /// check before a forced detach above all. A mounted volume whose device
+    /// cannot be named comes back among `unidentified`, not as a volume.
+    /// When `hdiutil` cannot be read either, both are empty: no answer,
+    /// which reads exactly like nothing mounted, and the check before a
+    /// forced detach cannot tell the two apart.
     nonisolated private static func volumesOrMounted(
         ofDevice device: String, in listings: (list: Data, apfs: Data)?
     ) -> (volumes: [VolumeInfo], unidentified: [String]) {
         if let listed = volumes(ofDevice: device, in: listings) { return (listed, []) }
+        // `reconcile` logs a listing it could not read at all; this is one
+        // that was read and had no answer for the disk.
+        if listings != nil {
+            attachLog.error("diskutil gave no answer for \(device, privacy: .public); listing what hdiutil reports mounted")
+        }
         return mountedVolumes(at: mountPoints(ofDevice: device))
     }
 
