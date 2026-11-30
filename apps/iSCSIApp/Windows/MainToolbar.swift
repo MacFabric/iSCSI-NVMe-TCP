@@ -68,6 +68,10 @@ struct SidebarToggle: View {
                   systemImage: "sidebar.left")
         }
         .help(hidden ? String(localized: "Show the sidebar") : String(localized: "Hide the sidebar"))
+        // The whole phrase for VoiceOver, since the Spanish title is a bare
+        // "Ocultar" or "Mostrar".
+        .accessibilityLabel(hidden ? String(localized: "Show the sidebar")
+                                   : String(localized: "Hide the sidebar"))
     }
 }
 

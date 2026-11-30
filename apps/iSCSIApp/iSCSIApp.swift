@@ -41,6 +41,11 @@ struct ISCSIInitiatorApp: App {
         // Shown by URL when the app is in the background (MainWindowURL).
         .handlesExternalEvents(matching: [MainWindowLink.host])
         .commands {
+            // View > Hide Sidebar and Show Sidebar (⌃⌘S), the system's own,
+            // which act on the split view directly. The toolbar's button is
+            // the app's (`SidebarToggle`) and goes by the split view's
+            // binding, so this is also a way back that does not.
+            SwiftUI.SidebarCommands()
             // Add iSCSI Server… (⌘N), Add NVMe/TCP Server… and Add Target
             // Manually…, as in the sidebar's + menu.
             CommandGroup(replacing: .newItem) {
