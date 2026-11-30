@@ -1,5 +1,5 @@
 {
-  "originHash" : "67f51aed2d05fdd4b0798c4f6d87b2540b9cfc9ed29d3975ef01bdf5ff7261f1",
+  "originHash" : "a82eec9255ff1f6b7b166bd3a5632c9513548ce3cfd4c151eb31f9f016d77528",
   "pins" : [
     {
       "identity" : "fabrickit",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MacFabric/NVMeKit",
       "state" : {
-        "revision" : "43f7d2eb7d2fc203420eb57816b9cfb70b7a3990",
-        "version" : "0.1.2"
+        "revision" : "47511aec31689493e20a92f33ad488fdb3a4a893",
+        "version" : "0.1.3"
       }
     },
     {
