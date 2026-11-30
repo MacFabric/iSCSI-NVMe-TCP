@@ -22,6 +22,9 @@ struct MainWindow: View {
     /// Whether this appearance of the window has had its answer to "does
     /// Setup open with it" (`SetupAutoOpen`).
     @State private var setupAutoOpen = SetupAutoOpen.Tracker()
+    /// Whether the sidebar is shown, for the app's own Hide Sidebar button
+    /// (`SidebarToggle`).
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
     @Environment(\.openSettings) private var openSettings
 
     init(model: AppModel) {
@@ -30,9 +33,19 @@ struct MainWindow: View {
 
     var body: some View {
         let tree = model.tree
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(model: model, selection: $selection, sheet: $sheet)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 360)
+                // The app's own, whose title it chooses (`SidebarToggle`).
+                // Not while the sidebar is hidden: AppKit moves a hidden
+                // column's items into the overflow menu rather than drop
+                // them, which put a second Show Sidebar there (build 60.10).
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    if columnVisibility != .detailOnly {
+                        ToolbarItem { SidebarToggle(visibility: $columnVisibility) }
+                    }
+                }
         } detail: {
             detail(tree)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -52,7 +65,7 @@ struct MainWindow: View {
                         secondaryButton: .cancel())
                 }
         }
-        .toolbar { MainToolbar(model: model, selection: selection) }
+        .toolbar { MainToolbar(model: model, selection: selection, sidebar: $columnVisibility) }
         .focusedSceneValue(\.mainWindowSheet, $sheet)
         // A row that went away takes its selection with it, so the detail
         // pane and the toolbar never act on something the sidebar no longer
