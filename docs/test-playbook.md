@@ -824,11 +824,22 @@ The app's mount, unmount, eject and detach lines are category `attach`.
     and no size while unmounted; orphan: its facts and
     Detach. *Not yet run.*
 33. **Layout.** The window at its 760 × 480 minimum in English, Spanish and
-    Chinese, and the sidebar at 200, 260 and 360 pt. *Expected:* the four
-    actions at the leading edge after the sidebar button, each with its icon
-    and title, and Traffic at the trailing edge, none in an overflow »; the
-    title hidden, which is worth comparing with Disk Utility; the banner under
-    the toolbar; the bottom button bars never over content. *Not yet run.*
+    Chinese, and the sidebar at 200, 260 and 360 pt. *Expected:* the
+    window's title, then Attach, Mount (or Unmount) and Detach at the
+    trailing edge, each title under its glyph; the app's own Hide Sidebar
+    above the sidebar ("Ocultar", "隐藏边栏"), and while the sidebar is
+    hidden a single Show Sidebar ("Mostrar", "显示边栏") at the leading edge;
+    none of them in an overflow »; the banner under the toolbar; the bottom
+    button bars never over content. Hide the sidebar with its button and
+    also by dragging the divider shut: either way Show Sidebar is at the
+    leading edge, not in ». *Run in part, 60.9 to 60.11, macOS 27.2.1,
+    2026-11-30: in 60.9 the system's sidebar button, "Ocultar barra lateral"
+    in Spanish, went into » with the sidebar at 200 pt. 60.10 put the app's
+    own in its place, and a second Show Sidebar in » while the sidebar was
+    hidden. In 60.11 at 200 pt, "Ocultar" and "隐藏边栏" fit, hiding left one
+    "Mostrar" at the leading edge and no », and it brought the sidebar back.
+    Not checked: the window at its minimum, 260 and 360 pt, dragging the
+    divider shut, the banner, the bottom bars.*
 
 **Setup in Settings**
 
