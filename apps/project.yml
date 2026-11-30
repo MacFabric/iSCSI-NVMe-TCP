@@ -49,7 +49,7 @@ packages:
     exactVersion: 0.1.2
   NVMeKit:
     url: https://github.com/MacFabric/NVMeKit
-    exactVersion: 0.1.2
+    exactVersion: 0.1.3
   # No target links FabricKit directly; it is named so that its version is
   # pinned here rather than left to whichever 0.1.x is newest on build day.
   FabricKit:
