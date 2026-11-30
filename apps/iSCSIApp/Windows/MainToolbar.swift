@@ -12,13 +12,22 @@ import SwiftUI
 struct MainToolbar: ToolbarContent {
     let model: AppModel
     let selection: SidebarID?
+    @Binding var sidebar: NavigationSplitViewVisibility
 
-    init(model: AppModel, selection: SidebarID?) {
+    init(model: AppModel, selection: SidebarID?, sidebar: Binding<NavigationSplitViewVisibility>) {
         self.model = model
         self.selection = selection
+        _sidebar = sidebar
     }
 
     var body: some ToolbarContent {
+        // Show Sidebar, at the leading edge, while the sidebar is hidden:
+        // the Hide Sidebar above it went with the column (`SidebarToggle`).
+        if sidebar == .detailOnly {
+            ToolbarItem(placement: .navigation) {
+                SidebarToggle(visibility: $sidebar)
+            }
+        }
         // At the trailing end with each title under its glyph, as Disk
         // Utility has its own. The window's title holds the leading side:
         // with it removed these sat against the sidebar, and a flexible
@@ -37,6 +46,28 @@ struct MainToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             ActionButton(model: model, selection: selection, kind: .detach)
         }
+    }
+}
+
+/// Hide Sidebar and Show Sidebar, in place of the button the split view adds
+/// by itself. That one is titled by macOS, and its Spanish title, "Ocultar
+/// barra lateral", is wider than the room beside the window's buttons in a
+/// sidebar near its minimum width, so it went into the toolbar's overflow
+/// menu (test VM, build 60.9). This one's titles are the app's, short in
+/// every language. Shown above the sidebar while it is visible, and at the
+/// leading edge while it is hidden, where the system's own button goes.
+struct SidebarToggle: View {
+    @Binding var visibility: NavigationSplitViewVisibility
+
+    var body: some View {
+        let hidden = visibility == .detailOnly
+        Button {
+            withAnimation { visibility = hidden ? .all : .detailOnly }
+        } label: {
+            Label(hidden ? String(localized: "Show Sidebar") : String(localized: "Hide Sidebar"),
+                  systemImage: "sidebar.left")
+        }
+        .help(hidden ? String(localized: "Show the sidebar") : String(localized: "Hide the sidebar"))
     }
 }
 
