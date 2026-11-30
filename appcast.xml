@@ -5,6 +5,14 @@
     <description>Updates for iSCSI Initiator.</description>
     <language>en</language>
     <item>
+      <title>Version 1.0.0</title>
+      <pubDate>Mon, 30 Nov 2026 16:36:44 +0000</pubDate>
+      <sparkle:version>61</sparkle:version>
+      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/jherskovic/iSCSI-NVMe-TCP/releases/download/v1.0.0/iSCSI-Initiator-1.0.0.dmg" length="13495884" type="application/octet-stream" sparkle:edSignature="qXq0v67O+XvdhnYXGu0j3f7lAMu9Ups5VoHNubWuffeJy93bNx+oqNO3pkr7xq1jeaIMgrzWp7zNrUKAKx8aBg==" />
+    </item>
+    <item>
       <title>Version 0.10.0</title>
       <pubDate>Mon, 23 Nov 2026 15:51:51 +0000</pubDate>
       <sparkle:version>58</sparkle:version>
