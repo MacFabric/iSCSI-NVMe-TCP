@@ -830,16 +830,23 @@ The app's mount, unmount, eject and detach lines are category `attach`.
     above the sidebar ("Ocultar", "隐藏边栏"), and while the sidebar is
     hidden a single Show Sidebar ("Mostrar", "显示边栏") at the leading edge;
     none of them in an overflow »; the banner under the toolbar; the bottom
-    button bars never over content. Hide the sidebar with its button and
-    also by dragging the divider shut: either way Show Sidebar is at the
-    leading edge, not in ». *Run in part, 60.9 to 60.11, macOS 27.2.1,
+    button bars never over content. Hide the sidebar with its button, with
+    View > Hide Sidebar (⌃⌘S) and by dragging the divider shut: each way
+    Show Sidebar is at the leading edge, not in », and the View menu's item
+    reads Show Sidebar. *Run in part, 60.9 to 60.13, macOS 27.2.1,
     2026-11-30: in 60.9 the system's sidebar button, "Ocultar barra lateral"
     in Spanish, went into » with the sidebar at 200 pt. 60.10 put the app's
     own in its place, and a second Show Sidebar in » while the sidebar was
     hidden. In 60.11 at 200 pt, "Ocultar" and "隐藏边栏" fit, hiding left one
     "Mostrar" at the leading edge and no », and it brought the sidebar back.
-    Not checked: the window at its minimum, 260 and 360 pt, dragging the
-    divider shut, the banner, the bottom bars.*
+    60.13 added the View menu's item: in English and Spanish it hid the
+    sidebar and the toolbar followed with one Show Sidebar ("Mostrar"); the
+    button's hide turned the item into Show Sidebar, and either one brought
+    the sidebar back. The menu acts on the split view, not the app's state,
+    so the toolbar following it is the nearest check yet that a divider
+    dragged shut would show the button too. Not checked: the window at its
+    minimum, 260 and 360 pt, dragging the divider shut, VoiceOver reading
+    the toggle's whole phrase, the banner, the bottom bars.*
 
 **Setup in Settings**
 
