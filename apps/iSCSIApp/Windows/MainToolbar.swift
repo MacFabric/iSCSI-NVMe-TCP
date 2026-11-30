@@ -21,8 +21,8 @@ struct MainToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        // Show Sidebar, at the leading edge, while the sidebar is hidden:
-        // the Hide Sidebar above it went with the column (`SidebarToggle`).
+        // Show Sidebar, at the leading edge, while the sidebar is hidden;
+        // the sidebar's own Hide Sidebar is taken away meanwhile (MainWindow).
         if sidebar == .detailOnly {
             ToolbarItem(placement: .navigation) {
                 SidebarToggle(visibility: $sidebar)

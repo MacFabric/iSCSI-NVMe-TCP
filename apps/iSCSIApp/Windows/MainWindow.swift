@@ -37,9 +37,14 @@ struct MainWindow: View {
             SidebarView(model: model, selection: $selection, sheet: $sheet)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 360)
                 // The app's own, whose title it chooses (`SidebarToggle`).
+                // Not while the sidebar is hidden: AppKit moves a hidden
+                // column's items into the overflow menu rather than drop
+                // them, which put a second Show Sidebar there (build 60.10).
                 .toolbar(removing: .sidebarToggle)
                 .toolbar {
-                    ToolbarItem { SidebarToggle(visibility: $columnVisibility) }
+                    if columnVisibility != .detailOnly {
+                        ToolbarItem { SidebarToggle(visibility: $columnVisibility) }
+                    }
                 }
         } detail: {
             detail(tree)
