@@ -22,20 +22,30 @@ public enum DiskVolumes {
     /// plumbing. An APFS volume `apfsList` does not describe is not listed,
     /// since a locked one would otherwise be offered Mount as if it were
     /// not. `wholeDisk` may also be the device node, `/dev/disk8`, as
-    /// `hdiutil` reports it. Empty for anything unreadable.
-    public static func volumes(onDisk wholeDisk: String, list: Data, apfsList: Data) -> [VolumeInfo] {
+    /// `hdiutil` reports it.
+    ///
+    /// nil when the listings give no answer for the disk, which is not the
+    /// same as a disk with nothing on it: the app then keeps the list it had,
+    /// or lists what `hdiutil` reports mounted, rather than say nothing is
+    /// mounted. That is `list` unreadable or without the disk, and an APFS
+    /// container on the disk with volumes `apfsList` describes none of —
+    /// unreadable, or empty because `diskutil apfs list` failed. `diskutil
+    /// list -plist` exits 0 with every list empty about one run in 300
+    /// (macOS 27.2.1, 2026-11-29): when it runs before storagekitd has
+    /// handed it the disks. `apfs list` came back whole in 600 runs.
+    public static func volumes(onDisk wholeDisk: String, list: Data, apfsList: Data) -> [VolumeInfo]? {
         guard let root = try? PropertyListSerialization.propertyList(from: list, format: nil)
                 as? [String: Any],
-              let disks = root["AllDisksAndPartitions"] as? [[String: Any]] else { return [] }
+              let disks = root["AllDisksAndPartitions"] as? [[String: Any]] else { return nil }
         let whole = wholeDisk.hasPrefix("/dev/") ? String(wholeDisk.dropFirst(5)) : wholeDisk
+        // Every attached disk is listed, even a blank one.
+        guard let disk = disks.first(where: { $0["DeviceIdentifier"] as? String == whole })
+        else { return nil }
 
-        var found: [VolumeInfo] = []
         // A file system on the disk itself, as on a LUN with no partition
         // table, or on its partitions.
-        if let disk = disks.first(where: { $0["DeviceIdentifier"] as? String == whole }) {
-            let entries = [disk] + (disk["Partitions"] as? [[String: Any]] ?? [])
-            found += entries.compactMap(fileSystemVolume)
-        }
+        let entries = [disk] + (disk["Partitions"] as? [[String: Any]] ?? [])
+        var found = entries.compactMap(fileSystemVolume)
 
         // The volumes of each APFS container stored on it, which `list`
         // files under the container's synthesized disk.
@@ -50,7 +60,13 @@ public enum DiskVolumes {
                 .compactMap { $0["DeviceIdentifier"] as? String }
             guard stores.contains(where: { LockedAPFSVolumes.isOn($0, wholeDisk: whole) })
             else { continue }
-            for volume in container["APFSVolumes"] as? [[String: Any]] ?? [] {
+            let volumes = container["APFSVolumes"] as? [[String: Any]] ?? []
+            // A volume added between the two listings is only left out; a
+            // container the APFS listing does not describe at all is no answer.
+            guard volumes.isEmpty || volumes.contains(where: {
+                ($0["DeviceIdentifier"] as? String).map { described[$0] != nil } ?? false
+            }) else { return nil }
+            for volume in volumes {
                 guard let device = volume["DeviceIdentifier"] as? String,
                       let apfs = described[device],
                       !(apfs["Roles"] as? [String] ?? []).contains(where: plumbingRoles.contains)

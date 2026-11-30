@@ -543,6 +543,19 @@ later build of the same run and confirmed there:
 Not exercised in that run: iSCSI, CHAP, Finder's eject, a wedged target, the
 server editor, Remove Server, offered rows, Spanish and Chinese, macOS 27.
 
+**Second run: macOS 27.2.1 VM, 2026-11-29, test build 60.9.** What it found:
+
+- A target with its volume mounted showed attached with nothing mounted.
+  `diskutil list -plist` exits 0 listing no disks at all about one run in
+  300, when it runs before storagekitd has handed it the disks, and the app
+  took that for a disk with no volumes. A listing without the disk is now
+  no answer, as an unreadable one was (`DiskVolumes.volumes`): the app
+  lists what `hdiutil` reports mounted, and after a Mount or Unmount reads
+  again and otherwise keeps the list it had (60.12). Too rare to confirm by
+  hand; `DiskVolumesTests` holds the captured listing.
+- In Spanish the sidebar's button went into the toolbar's » with the
+  sidebar at its minimum width (check 33).
+
 The update, the old daemon and the first run go on the SIP-on VM; the rest
 can go on either, against a scratch target, with `iscsi-target-sim` on the
 VM for anything that stalls or forces. Watch:
