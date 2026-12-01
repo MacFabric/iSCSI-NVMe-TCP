@@ -64,7 +64,13 @@ struct NamespaceError: Error, LocalizedError {
 }
 
 func namespaceTargets() throws -> [TargetRecord] {
-    let data = try namespaceRequest { proxy, finish in proxy.listTargets(reply: finish) }
+    let data: Data
+    do {
+        data = try namespaceRequest { proxy, finish in proxy.listTargets(reply: finish) }
+    } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+        [NSXPCConnectionInterrupted, NSXPCConnectionInvalid, NSXPCConnectionCodeSigningRequirementFailure].contains(error.code) {
+        throw NamespaceError("Cannot read saved targets from iscsid. Check that the daemon is enabled. A release daemon requires the project's Developer ID signed iscsictl. (\(error.domain) \(error.code))")
+    }
     return try JSONDecoder().decode([TargetRecord].self, from: data)
 }
 

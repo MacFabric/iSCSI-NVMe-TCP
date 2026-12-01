@@ -39,6 +39,57 @@ struct NVMeAdd: ParsableCommand {
     }
 }
 
+struct NVMeList: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "list",
+        abstract: "List saved namespace targets for the current user."
+    )
+
+    func run() throws {
+        for line in try Self.table(for: namespaceTargets()) { print(line) }
+    }
+
+    static func table(for records: [TargetRecord]) throws -> [String] {
+        let header = ["HOST", "PORT", "SUBSYSTEM", "NSID", "DEVICE"]
+        let rows = try [header] + records.filter(\.isNVMe).map { try Self.row(for: $0) }
+        let widths = header.indices.map { column in rows.map { $0[column].count }.max() ?? 0 }
+        return rows.map { row in
+            let fields = row.enumerated().map { column, value in
+                guard column < row.count - 1 else { return value }
+                return value + String(repeating: " ", count: widths[column] - value.count)
+            }
+            return fields.joined(separator: "  ")
+        }
+    }
+
+    static func row(for record: TargetRecord, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                    images: () throws -> [[String: Any]] = namespaceImages,
+                    mounts: () throws -> [MountTableEntry] = namespaceMounts) throws -> [String] {
+        let volume = namespaceVolume(for: record, home: home)
+        let fields = [record.host, String(record.port), record.targetIQN, String(record.lun)]
+        return try withNamespaceReadLock(at: volume) {
+            let image = namespaceImage(in: volume)
+            guard let device = NamespaceLifecycle.device(in: try images(), imagePath: image.path) else {
+                return fields + ["-"]
+            }
+            let resource = MountResourceURL.make(host: record.host, port: record.port,
+                                                 target: record.targetIQN, lun: record.lun)
+            func hasBackingMount() throws -> Bool {
+                guard let resource else { return false }
+                return try mounts().contains { namespaceMountMatches($0, volume: volume, resource: resource) }
+            }
+            if try hasBackingMount() { return fields + [device] }
+
+            // External tools can reattach the image and reuse the same disk number.
+            guard let current = NamespaceLifecycle.device(in: try images(), imagePath: image.path) else {
+                return fields + ["-"]
+            }
+            let currentMounted = try hasBackingMount()
+            return fields + [currentMounted ? current : current + " (stale)"]
+        }
+    }
+}
+
 struct NVMeRemove: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
