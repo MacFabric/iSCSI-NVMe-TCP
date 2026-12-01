@@ -77,7 +77,7 @@ struct AutoAttachDriverTests {
         host.outcomes = ["t": [.attach("did not answer in time")]]
         let clock = ManualClock()
         _ = start(host, clock)
-        await host.waitUntil { host.attachCalls.count == 1 }
+        await clock.waitForSleep(until: AutoAttachRun.interval)
 
         clock.advance(by: .seconds(300))
         await host.waitUntil { host.finishes == 1 }
@@ -203,7 +203,7 @@ struct AutoAttachDriverTests {
         host.mounts = [otherAccountsMount]
         let clock = ManualClock()
         _ = start(host, clock)
-        await host.waitUntil { host.failuresMade == [.inUseElsewhere] }
+        await clock.waitForSleep(until: AutoAttachRun.interval)
 
         clock.advance(by: .seconds(300))
         await host.waitUntil { host.finishes == 1 }
