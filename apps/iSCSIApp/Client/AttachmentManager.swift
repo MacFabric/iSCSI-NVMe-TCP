@@ -434,7 +434,7 @@ final class AttachmentManager: ObservableObject {
         // Finder ejects and the Detach button. `performDetach`, not `detach`:
         // this runs inside a second look too, and must not cancel it.
         do {
-            try await performDetach(tag: orphan.tag)
+            try await performDetach(tag: orphan.tag, afterEject: true)
         } catch DetachError.inUse {
             // Forced only once Finder has taken every filesystem on the
             // device down: what refused is the image or the FSKit volume
@@ -445,7 +445,7 @@ final class AttachmentManager: ObservableObject {
             guard let left = attachments.first(where: { $0.tag == orphan.tag }),
                   left.volumePaths.isEmpty else { return }
             attachLog.notice("after \(cause, privacy: .public): forcing the layers beneath it")
-            do { try await performDetach(tag: orphan.tag, force: true) } catch {
+            do { try await performDetach(tag: orphan.tag, force: true, afterEject: true) } catch {
                 attachLog.error("after \(cause, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         } catch {
@@ -612,6 +612,9 @@ final class AttachmentManager: ObservableObject {
             let left = (attachesInFlight[tag] ?? 1) - 1
             attachesInFlight[tag] = left > 0 ? left : nil
         }
+        let namespaceLock = try await NamespaceWriteLock.acquire(at: hidden)
+        defer { withExtendedLifetime(namespaceLock) {} }
+        try Task.checkCancellation()
         // `-t iSCSI` is the FSKit module's short name, not a protocol; the
         // scheme only names the protocol for anyone reading the mount table,
         // and the daemon decides from the target name.
@@ -811,10 +814,21 @@ final class AttachmentManager: ObservableObject {
 
     /// `detach`'s body, without the cancel: `detachTheRest`'s two calls,
     /// so the look running them is not cancelled before its forced retry.
-    private func performDetach(tag: String, force: Bool = false) async throws {
+    private func performDetach(tag: String, force: Bool = false, afterEject: Bool = false) async throws {
         detachBegan(tag)
         defer { detachEnded(tag) }
         let hidden = Self.hiddenDirectory(tag: tag)
+        let namespaceLock: NamespaceWriteLock
+        if afterEject {
+            guard let cleanupLock = try await NamespaceWriteLock.acquireForEjectCleanup(at: hidden, isImageAttached: {
+                await Self.isImageAttached(tag: tag)
+            }) else { return }
+            namespaceLock = cleanupLock
+        } else {
+            namespaceLock = try await NamespaceWriteLock.acquire(at: hidden)
+        }
+        defer { withExtendedLifetime(namespaceLock) {} }
+        try Task.checkCancellation()
         let hiddenPath = hidden.path
         let imagePath = hidden.appendingPathComponent("lun0.img").path
 

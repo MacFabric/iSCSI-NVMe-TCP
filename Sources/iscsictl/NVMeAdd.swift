@@ -80,7 +80,7 @@ struct NVMeRemove: ParsableCommand {
         guard !mounted else {
             throw NamespaceError("Device is in use; cannot remove namespace. Run nvme detach first.")
         }
-        let disk = try device(volume.appendingPathComponent("lun0.img").path)
+        let disk = try device(namespaceImage(in: volume).path)
         guard !NamespaceLifecycle.isAttached(mounted: mounted, device: disk) else {
             throw NamespaceError("Device is in use; cannot remove namespace. Run nvme detach first.")
         }

@@ -28,23 +28,33 @@ struct NVMeNamespaceOptions: ParsableArguments {
               let resource = MountResourceURL.make(host: record.host, port: record.port,
                                                    target: record.targetIQN, lun: record.lun)
         else { throw NamespaceError("Namespace is not configured. Add it with nvme add first.") }
-        let host = record.host
-        let port = record.port
-        let subsystem = record.targetIQN
-        let nsid = record.lun
-        let tag = MountpointTag.derive(portal: MountpointTag.portal(host: host, port: port),
-                                      targetIQN: subsystem, lun: UInt64(nsid))
-        let fm = FileManager.default
-        let root = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/me.herko.iSCSIInitiator")
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-        let lock = open(root.appendingPathComponent(tag + ".lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-        guard lock >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { close(lock) }
-        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
-            throw NamespaceError("Another operation is using this namespace.")
+        let volume = namespaceVolume(for: record)
+        try withNamespaceWriteLock(at: volume) {
+            try body(resource, volume)
         }
-        try body(resource, root.appendingPathComponent(tag))
     }
+}
+
+func namespaceMountMatches(_ mount: MountTableEntry, volume: URL, resource: URL) -> Bool {
+    guard mount.on == volume.path, let source = URL(string: mount.from),
+          source.scheme == resource.scheme, source.user == nil, source.password == nil, source.fragment == nil else { return false }
+    if mount.from == resource.absoluteString || mount.from.hasPrefix(resource.absoluteString + "?") { return true }
+    guard case let .daemon(host, port, target, unit) = MountResourceURL.parse(source),
+          case let .daemon(expectedHost, expectedPort, expectedTarget, expectedUnit) = MountResourceURL.parse(resource)
+    else { return false }
+    return host.caseInsensitiveCompare(expectedHost) == .orderedSame && port == expectedPort
+        && target == expectedTarget && unit == expectedUnit
+}
+
+func namespaceVolume(for record: TargetRecord, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+    let portal = MountpointTag.portal(host: record.host, port: record.port)
+    let tag = MountpointTag.derive(portal: portal, targetIQN: record.targetIQN, lun: record.lun)
+    return home.appendingPathComponent("Library/Caches/me.herko.iSCSIInitiator")
+        .appendingPathComponent(tag, isDirectory: true)
+}
+
+func namespaceImage(in volume: URL) -> URL {
+    volume.appendingPathComponent("lun0.img", isDirectory: false)
 }
 
 struct NamespaceError: Error, LocalizedError {
