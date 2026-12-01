@@ -54,7 +54,7 @@ struct NVMeOptions: ParsableArguments {
         case debug = 2
     }
 
-    @Option(help: "Trace to stderr: 1 = Useful log (connection and command summaries), 2 = Debug log (includes level 1 and protocol PDU fields).")
+    @Option(help: "Trace to stderr: 1 = Useful log (connection and command summaries, plus read-bench function calls), 2 = Debug log (includes level 1 and protocol PDU fields).")
     var logLevel: LogLevel?
 
     @Flag(help: .hidden) var debug = false
@@ -101,10 +101,13 @@ struct NVMeOptions: ParsableArguments {
         #endif
     }
 
-    func controller(subsystem: String, logger: NVMeCLILogger) throws -> NVMeController {
+    func controller(subsystem: String, logger: NVMeCLILogger, traceReads: Bool = false) throws -> NVMeController {
         var config = NVMeControllerConfig(host: try identity(), subsystemNQN: subsystem)
         config.requestDigests = !noDigests
         config.ioQueueCount = max(1, ioQueues)
+        if traceReads, logger.level != nil {
+            config.debugLog = { [host] message in logger.log("[\(host)] \(message)") }
+        }
         return NVMeController(config: config) { try await openTransport(logger: logger) }
     }
 }
@@ -252,7 +255,8 @@ private func hexdump(_ data: Data, base: UInt64) {
 struct NVMeReadBench: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "read-bench",
-        abstract: "Sequential read throughput over raw NVMe/TCP (no filesystem, no disk image)."
+        abstract: "Sequential read throughput over raw NVMe/TCP (no filesystem, no disk image).",
+        discussion: "Trace output is buffered. Log formatting still occurs during the measurement. At exit, the command waits up to one second for buffered traces and may discard remaining lines."
     )
 
     @OptionGroup var options: NVMeOptions
@@ -280,7 +284,14 @@ struct NVMeReadBench: AsyncParsableCommand {
 
     func run() async throws {
         guard queueDepth >= 1 else { throw ValidationError("--queue-depth must be at least 1") }
-        let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
+        let logger = options.makeLogger(output: .buffered(command: "read-bench"))
+        defer { logger.flush() }
+        if logger.level != nil {
+            logger.log("[\(options.host)] NVMeReadBench.\(#function) subsystem=\(subsystem) port=\(options.port) nsid=\(nsid) "
+                       + "megabytes=\(megabytes) offsetMB=\(offsetMB) chunk=\(chunk) "
+                       + "queueDepth=\(queueDepth) maxTransfer=\(maxTransfer)")
+        }
+        let controller = try options.controller(subsystem: subsystem, logger: logger, traceReads: true)
         try await controller.activate()
         let device = NVMeBlockDevice(controller: controller, nsid: nsid, maxTransferBytes: maxTransfer)
         let (blockSize, blockCount) = try await device.readCapacity()
