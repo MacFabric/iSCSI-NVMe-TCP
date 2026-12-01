@@ -20,9 +20,9 @@ struct NVMeNamespaceOptions: ParsableArguments {
         else { throw ValidationError("Invalid portal, subsystem NQN, or namespace ID.") }
     }
 
-    func withVolume(record suppliedRecord: TargetRecord? = nil, _ body: (URL, URL) throws -> Void) throws {
+    func withVolume(_ body: (URL, URL) throws -> Void) throws {
         try validate()
-        let records = try suppliedRecord.map { [$0] } ?? namespaceTargets()
+        let records = try namespaceTargets()
         guard let record = NamespaceLifecycle.record(in: records, host: host, port: port,
                                                      subsystem: subsystem, nsid: UInt64(nsid)),
               let resource = MountResourceURL.make(host: record.host, port: record.port,

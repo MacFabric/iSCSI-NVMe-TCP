@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import InitiatorShared
+import iSCSIDaemon
 import iSCSIKit
 @testable import iscsictl
 
@@ -9,6 +10,38 @@ struct NVMeRemoveTests {
                                       port: 4420, targetIQN: "nqn.test:disk", lun: 1)
     private let volume = URL(fileURLWithPath: "/cache/namespace")
     private enum Failure: Error { case mountTable, diskImages, daemon }
+
+    @Test func queuedRemoveOfSameRecordDeletesOnlyOnce() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let path = namespaceVolume(for: record, home: home)
+        var saved = [record]
+        var deletions = 0
+        // Both callers selected the same record before either took the lock.
+        func removeSelectedRecord() throws -> Bool {
+            try NVMeRemove.removeIfStillSaved(record, volume: path, targets: { saved }) { _, _ in
+                deletions += 1
+                saved.removeAll()
+            }
+        }
+        let first = try removeSelectedRecord()
+        let second = try removeSelectedRecord()
+        #expect(first && !second)
+        #expect(deletions == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func queuedRemovePreservesChangedOrReplacedRecord(replaced: Bool) throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        var current = record
+        current.displayName = "Edited"
+        if replaced { current.id = "replacement" }
+        #expect(throws: TargetRemovalError.changed) {
+            try NVMeRemove.removeIfStillSaved(record, volume: namespaceVolume(for: record, home: home),
+                                              targets: { [current] }) { _, _ in Issue.record("Unexpected deletion") }
+        }
+    }
 
     @Test(arguments: ["/cache/namespace", "/Volumes/app-mount"])
     func mountedNamespacePreservesRecord(mountPoint: String) throws {

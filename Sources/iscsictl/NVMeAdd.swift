@@ -1,4 +1,5 @@
 import ArgumentParser
+import iSCSIDaemon
 import Foundation
 import InitiatorShared
 import iSCSIKit
@@ -57,12 +58,27 @@ struct NVMeRemove: ParsableCommand {
             print("Target is not saved.")
             return
         }
-        // Share attach/detach's namespace lock so an attachment cannot start
-        // between checking the disk state and deleting its configuration.
-        try namespace.withVolume(record: record) { _, volume in
-            try Self.remove(record: record, volume: volume)
+        let removed = try Self.removeIfStillSaved(record, volume: namespaceVolume(for: record))
+        print(removed ? "Target removed: \(record.id)" : "Target is not saved.")
+    }
+
+    static func removeIfStillSaved(_ expected: TargetRecord, volume: URL,
+                                   targets: () throws -> [TargetRecord] = namespaceTargets,
+                                   remove: (TargetRecord, URL) throws -> Void = { try Self.remove(record: $0, volume: $1) }) throws -> Bool {
+        try withNamespaceWriteLock(at: volume) {
+            let records = try targets()
+            let sameID = records.filter { $0.id == expected.id }
+            guard sameID.count <= 1 else { throw TargetRemovalError.duplicateID }
+            if let current = sameID.first {
+                guard current == expected else { throw TargetRemovalError.changed }
+                try remove(expected, volume)
+                return true
+            }
+            guard NamespaceLifecycle.record(in: records, host: expected.host, port: expected.port,
+                                            subsystem: expected.targetIQN, nsid: expected.lun) == nil
+            else { throw TargetRemovalError.changed }
+            return false
         }
-        print("Target removed: \(record.id)")
     }
 
     /// Called while holding the namespace lock. Inject I/O so refusal and
