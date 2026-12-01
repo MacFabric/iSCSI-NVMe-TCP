@@ -19,11 +19,26 @@ struct NVMe: AsyncParsableCommand {
     /// Assembled for the same reason as `ISCSICtl.enabledSubcommands`.
     static var enabledSubcommands: [any ParsableCommand.Type] {
         var commands: [any ParsableCommand.Type] =
-            [NVMeAdd.self, NVMeList.self, NVMeRemove.self, NVMeAttach.self, NVMeDetach.self, NVMeDiscover.self, NVMeVerify.self, NVMeReadBench.self, NVMeCacheBench.self]
+            [NVMeAdd.self, NVMeList.self, NVMeRemove.self, NVMeAttach.self, NVMeDetach.self,
+             NVMeShowHostNQN.self, NVMeDiscover.self, NVMeVerify.self, NVMeReadBench.self, NVMeCacheBench.self]
         #if ISCSICTL_DESTRUCTIVE
         commands.append(NVMeWriteBench.self)
         #endif
         return commands
+    }
+}
+
+struct NVMeShowHostNQN: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "show-hostnqn",
+        abstract: "Print the default NVMe host NQN for this Mac."
+    )
+
+    func run() throws {
+        guard let uuid = HostIdentity.platformUUID() else {
+            throw ValidationError("no platform UUID to derive a host NQN from")
+        }
+        print(NVMeHostIdentity.derived(fromPlatformUUID: uuid).nqn)
     }
 }
 
