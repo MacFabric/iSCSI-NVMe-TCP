@@ -12,18 +12,37 @@ import iSCSIKit
 struct NVMe: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "nvme",
-        abstract: "NVMe/TCP operations against a subsystem: discover, verify, read-bench, cache-bench.",
+        abstract: "Manage NVMe/TCP connections and query the local host NQN.",
         subcommands: enabledSubcommands
     )
 
     /// Assembled for the same reason as `ISCSICtl.enabledSubcommands`.
     static var enabledSubcommands: [any ParsableCommand.Type] {
         var commands: [any ParsableCommand.Type] =
-            [NVMeAdd.self, NVMeRemove.self, NVMeAttach.self, NVMeDetach.self, NVMeDiscover.self, NVMeVerify.self, NVMeReadBench.self, NVMeCacheBench.self]
+            [NVMeAdd.self, NVMeRemove.self, NVMeAttach.self, NVMeDetach.self, NVMeShowHostNQN.self,
+             NVMeDiscover.self, NVMeVerify.self, NVMeReadBench.self, NVMeCacheBench.self]
         #if ISCSICTL_DESTRUCTIVE
         commands.append(NVMeWriteBench.self)
         #endif
         return commands
+    }
+}
+
+private func localHostIdentity() throws -> NVMeHostIdentity {
+    guard let uuid = HostIdentity.platformUUID() else {
+        throw ValidationError("no platform UUID to derive a host NQN from")
+    }
+    return .derived(fromPlatformUUID: uuid)
+}
+
+struct NVMeShowHostNQN: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "show-hostnqn",
+        abstract: "Print the local host NQN used for NVMe/TCP connections."
+    )
+
+    func run() throws {
+        print(try localHostIdentity().nqn)
     }
 }
 
@@ -33,12 +52,6 @@ struct NVMeOptions: ParsableArguments {
 
     @Option(help: "NVMe/TCP port.")
     var port: UInt16 = 4420
-
-    @Option(help: ArgumentHelp(
-        "Host NQN to present.",
-        discussion: "Defaults to the same platform-derived NQN the daemon presents, so one "
-            + "allowed-hosts entry on the NAS covers both. Or set $NVME_HOST_NQN."))
-    var hostNQN: String?
 
     @Flag(help: "Do not offer header and data digests.")
     var noDigests = false
@@ -69,17 +82,6 @@ struct NVMeOptions: ParsableArguments {
         FileHandle.standardError.write(Data((timestamp + message + "\n").utf8))
     }
 
-    func identity() throws -> NVMeHostIdentity {
-        if let explicit = hostNQN ?? ProcessInfo.processInfo.environment["NVME_HOST_NQN"], !explicit.isEmpty {
-            do { return try NVMeHostIdentity(nqn: explicit) }
-            catch { throw ValidationError("\(explicit) is not a valid NQN") }
-        }
-        guard HostIdentity.platformUUID() != nil else {
-            throw ValidationError("no platform UUID to derive a host NQN from; pass --host-nqn")
-        }
-        return HostIdentity.nvmeHost()
-    }
-
     @Option(help: ArgumentHelp(
         "Network interface to connect over, by BSD name (e.g. en18).",
         discussion: "Strict: the connection fails rather than use any other interface. "
@@ -106,7 +108,7 @@ struct NVMeOptions: ParsableArguments {
     }
 
     func controller(subsystem: String) throws -> NVMeController {
-        var config = NVMeControllerConfig(host: try identity(), subsystemNQN: subsystem)
+        var config = NVMeControllerConfig(host: try localHostIdentity(), subsystemNQN: subsystem)
         config.requestDigests = !noDigests
         config.ioQueueCount = max(1, ioQueues)
         return NVMeController(config: config) { try await openTransport() }
@@ -124,7 +126,7 @@ struct NVMeDiscover: AsyncParsableCommand {
     @OptionGroup var options: NVMeOptions
 
     func run() async throws {
-        let host = try options.identity()
+        let host = try localHostIdentity()
         options.writeLog("host NQN: \(host.nqn)")
         let found = try await NVMeDiscovery.getLogPage(
             transport: try await options.openTransport(), host: host,
@@ -176,7 +178,7 @@ struct NVMeVerify: AsyncParsableCommand {
     var blocks: UInt32 = 8
 
     func run() async throws {
-        let host = try options.identity()
+        let host = try localHostIdentity()
         print("host NQN: \(host.nqn)")
         let controller = try options.controller(subsystem: subsystem)
         try await controller.activate()
