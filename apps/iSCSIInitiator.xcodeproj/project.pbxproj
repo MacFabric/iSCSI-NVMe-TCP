@@ -50,6 +50,7 @@
 		639F557EB39F50C31EEB5B6F /* InterfacePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E320392778744E1F0F1ED49 /* InterfacePicker.swift */; };
 		63DF83BB8A3C38F8726719F4 /* DaemonController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D391D2F85F1E895FFA385D9 /* DaemonController.swift */; };
 		6B4DC8ADD912BAA66398E0B1 /* TargetWarningsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6128EB16329685C4FCACC451 /* TargetWarningsView.swift */; };
+		6B8E16DA3BDEDC601EE66883 /* NVMeCLILogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F329AAAF844095AC52A6268 /* NVMeCLILogger.swift */; };
 		6F063F974119BF682CF7091B /* FSKitRegistrationAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D348D6F794376FF5B84124D /* FSKitRegistrationAudit.swift */; };
 		6F7C99E9771924C6C8601DC8 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD45EF66B5901CBA63524A52 /* AppDelegate.swift */; };
 		70B474C0AD5BCE9F6C94C962 /* CommandLineTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8357529A12CBF7C315FFD02E /* CommandLineTool.swift */; };
@@ -186,6 +187,7 @@
 		0CC1D231F0FFC5DB1C566C42 /* InstallLocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallLocation.swift; sourceTree = "<group>"; };
 		0D348D6F794376FF5B84124D /* FSKitRegistrationAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FSKitRegistrationAudit.swift; sourceTree = "<group>"; };
 		0DDBDF75A6BD78684978EBD4 /* iSCSIFSExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = iSCSIFSExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		0F329AAAF844095AC52A6268 /* NVMeCLILogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVMeCLILogger.swift; sourceTree = "<group>"; };
 		0FC18B26402E15EC48C74856 /* iSCSIApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iSCSIApp.swift; sourceTree = "<group>"; };
 		14B9D72A97362406E22327D7 /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
 		1E7A00F869F8056AEACDFFAA /* iSCSIDext.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = iSCSIDext.cpp; sourceTree = "<group>"; };
@@ -514,6 +516,7 @@
 				711FBD32F1908DA6254300C0 /* NVMeAdd.swift */,
 				7B18327D838D379039D795E8 /* NVMeAttach.swift */,
 				8D58E33144157C1F8E0F1B9A /* NVMeCacheBench.swift */,
+				0F329AAAF844095AC52A6268 /* NVMeCLILogger.swift */,
 				90A51F865465CE42BFC0244F /* NVMeCommands.swift */,
 				A26BAD13A2C510F79CA489A4 /* NVMeDetach.swift */,
 				3D2CEEBB60437EB9CD28266F /* NVMeNamespaceSupport.swift */,
@@ -769,6 +772,7 @@
 				00CE22C17034621534C6FB8C /* ISCSICtl.swift in Sources */,
 				4C6B35B76B114701F6D7FFAD /* NVMeAdd.swift in Sources */,
 				F0252D481FF1965672CD6CA5 /* NVMeAttach.swift in Sources */,
+				6B8E16DA3BDEDC601EE66883 /* NVMeCLILogger.swift in Sources */,
 				4E76DC471B499CBCF4548778 /* NVMeCacheBench.swift in Sources */,
 				9684513AD9AFAB07F9CAEA40 /* NVMeCommands.swift in Sources */,
 				1B2C4CD08F6F2D8DFA6CC22D /* NVMeDetach.swift in Sources */,

@@ -36,7 +36,7 @@ let package = Package(
         // minor release may break API; Package.resolved pins the exact
         // version, and apps/project.yml must name the same one (CLAUDE.md).
         .package(url: "https://github.com/MacFabric/iSCSIKit", .upToNextMinor(from: "0.1.2")),
-        .package(url: "https://github.com/MacFabric/NVMeKit", .upToNextMinor(from: "0.1.2")),
+        .package(url: "https://github.com/MacFabric/NVMeKit", .upToNextMinor(from: "0.1.3")),
     ],
     targets: [
         // Everything the app, the daemon, the FSKit extension and iscsictl
@@ -100,7 +100,7 @@ let package = Package(
         ),
         .testTarget(
             name: "iscsictlTests",
-            dependencies: ["iscsictl", "InitiatorShared", iSCSIKit],
+            dependencies: ["iscsictl", "InitiatorShared", iSCSIKit, NVMeMockTarget],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(

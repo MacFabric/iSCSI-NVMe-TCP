@@ -54,19 +54,16 @@ struct NVMeOptions: ParsableArguments {
         case debug = 2
     }
 
-    @Option(help: "Trace to stderr: 1 = Useful log (connection and command summaries), 2 = Debug log (includes level 1 and protocol PDU fields).")
+    @Option(help: "Trace to stderr: 1 = Useful log (connection and command summaries, plus read-bench function calls), 2 = Debug log (includes level 1 and protocol PDU fields).")
     var logLevel: LogLevel?
 
     @Flag(help: .hidden) var debug = false
 
     private var effectiveLevel: LogLevel? { logLevel ?? (debug ? .debug : nil) }
 
-    private static let logTimeFormat = Date.ISO8601FormatStyle(
-        timeZoneSeparator: .colon, includingFractionalSeconds: true, timeZone: .current)
-
-    func writeLog(_ message: String) {
-        let timestamp = effectiveLevel == nil ? "" : Date.now.formatted(Self.logTimeFormat) + " "
-        FileHandle.standardError.write(Data((timestamp + message + "\n").utf8))
+    func makeLogger(output: NVMeCLILogger.Output = .direct) -> NVMeCLILogger {
+        let level: NVMeTracingTransport.Level? = effectiveLevel.map { $0 == .debug ? .debug : .useful }
+        return NVMeCLILogger(level: level, output: output)
     }
 
     func identity() throws -> NVMeHostIdentity {
@@ -86,30 +83,32 @@ struct NVMeOptions: ParsableArguments {
             + "Omit to let macOS routing choose."))
     var interface: String?
 
-    func openTransport() async throws -> any ConnectionTransport {
+    func openTransport(logger: NVMeCLILogger) async throws -> any ConnectionTransport {
         #if canImport(Network)
         let tcp = try await NetworkTransport.connect(
             host: host, port: port,
             binding: InterfaceBinding.named(interface, fallback: false))
         if interface != nil {
-            writeLog("connected via \(tcp.connectedPath.interfaceName ?? "an unknown interface")")
+            logger.log("connected via \(tcp.connectedPath.interfaceName ?? "an unknown interface")")
         }
-        guard let level = effectiveLevel else { return tcp }
-        writeLog("Connected to \(host):\(port) over TCP")
-        // A refused Connect reads as what to change on the NAS, the way the
-        // app words it, rather than as bare status codes.
-        return NVMeTracingTransport(tcp, label: host, level: level == .debug ? .debug : .useful, sink: writeLog,
+        guard let level = logger.level else { return tcp }
+        let connectionID = UUID()
+        logger.log("Connected to \(host):\(port) over TCP connection=\(connectionID.uuidString)")
+        return NVMeTracingTransport(tcp, label: host, level: level, connectionID: connectionID, sink: logger.log,
                                     describeFailure: { ISCSIError.nsError(from: $0).localizedDescription })
         #else
         throw ValidationError("Network.framework unavailable on this platform")
         #endif
     }
 
-    func controller(subsystem: String) throws -> NVMeController {
+    func controller(subsystem: String, logger: NVMeCLILogger, traceReads: Bool = false) throws -> NVMeController {
         var config = NVMeControllerConfig(host: try identity(), subsystemNQN: subsystem)
         config.requestDigests = !noDigests
         config.ioQueueCount = max(1, ioQueues)
-        return NVMeController(config: config) { try await openTransport() }
+        if traceReads, logger.level != nil {
+            config.debugLog = { [host] message in logger.log("[\(host)] \(message)") }
+        }
+        return NVMeController(config: config) { try await openTransport(logger: logger) }
     }
 }
 
@@ -125,9 +124,10 @@ struct NVMeDiscover: AsyncParsableCommand {
 
     func run() async throws {
         let host = try options.identity()
-        options.writeLog("host NQN: \(host.nqn)")
+        let logger = options.makeLogger()
+        logger.log("host NQN: \(host.nqn)")
         let found = try await NVMeDiscovery.getLogPage(
-            transport: try await options.openTransport(), host: host,
+            transport: try await options.openTransport(logger: logger), host: host,
             requestDigests: !options.noDigests)
         if found.isEmpty {
             print("(no NVM subsystems advertised over TCP)")
@@ -178,7 +178,7 @@ struct NVMeVerify: AsyncParsableCommand {
     func run() async throws {
         let host = try options.identity()
         print("host NQN: \(host.nqn)")
-        let controller = try options.controller(subsystem: subsystem)
+        let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
         try await controller.activate()
         let pairs = await controller.displayPairs
         print("Connected. CNTLID=\(pairs["CNTLID"] ?? "?") model=\(pairs["Model"] ?? "?") "
@@ -255,7 +255,8 @@ private func hexdump(_ data: Data, base: UInt64) {
 struct NVMeReadBench: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "read-bench",
-        abstract: "Sequential read throughput over raw NVMe/TCP (no filesystem, no disk image)."
+        abstract: "Sequential read throughput over raw NVMe/TCP (no filesystem, no disk image).",
+        discussion: "Trace output is buffered. Log formatting still occurs during the measurement. At exit, the command waits up to one second for buffered traces and may discard remaining lines."
     )
 
     @OptionGroup var options: NVMeOptions
@@ -283,7 +284,14 @@ struct NVMeReadBench: AsyncParsableCommand {
 
     func run() async throws {
         guard queueDepth >= 1 else { throw ValidationError("--queue-depth must be at least 1") }
-        let controller = try options.controller(subsystem: subsystem)
+        let logger = options.makeLogger(output: .buffered(command: "read-bench"))
+        defer { logger.flush() }
+        if logger.level != nil {
+            logger.log("[\(options.host)] NVMeReadBench.\(#function) subsystem=\(subsystem) port=\(options.port) nsid=\(nsid) "
+                       + "megabytes=\(megabytes) offsetMB=\(offsetMB) chunk=\(chunk) "
+                       + "queueDepth=\(queueDepth) maxTransfer=\(maxTransfer)")
+        }
+        let controller = try options.controller(subsystem: subsystem, logger: logger, traceReads: true)
         try await controller.activate()
         let device = NVMeBlockDevice(controller: controller, nsid: nsid, maxTransferBytes: maxTransfer)
         let (blockSize, blockCount) = try await device.readCapacity()
@@ -382,7 +390,7 @@ struct NVMeWriteBench: AsyncParsableCommand {
 
     func run() async throws {
         guard queueDepth >= 1 else { throw ValidationError("--queue-depth must be at least 1") }
-        let controller = try options.controller(subsystem: subsystem)
+        let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
         try await controller.activate()
         let device = NVMeBlockDevice(controller: controller, nsid: nsid,
                                      maxTransferBytes: maxTransfer, writeThrough: fua)
