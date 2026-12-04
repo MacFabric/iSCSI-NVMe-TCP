@@ -13,6 +13,7 @@ Run these commands as the logged-in user. Replace the placeholder values first:
 
 ```bash
 iscsictl nvme add '<target-host>' --port '<target-port>' --subsystem '<subsystem-nqn>' --nsid '<namespace-id>'
+iscsictl nvme list
 iscsictl nvme attach '<target-host>' --port '<target-port>' --subsystem '<subsystem-nqn>' --nsid '<namespace-id>'
 iscsictl nvme detach '<target-host>' --port '<target-port>' --subsystem '<subsystem-nqn>' --nsid '<namespace-id>'
 iscsictl nvme remove '<target-host>' --port '<target-port>' --subsystem '<subsystem-nqn>' --nsid '<namespace-id>'
@@ -22,6 +23,25 @@ Add uses the daemon's XPC interface and preserves an existing matching record.
 An existing target reports its saved ID. The --name option applies to new targets.
 Configuration belongs to the logged-in account. Run without sudo.
 The next FSKit login reads the saved configuration without a daemon restart.
+
+`iscsictl nvme list` prints one aligned row per saved NVMe namespace, including
+detached namespaces. The columns are host, port, subsystem NQN, NSID, and
+device. An empty list prints only the header. For each row, list waits for
+any active CLI or app attach or detach on that namespace and holds a shared lock
+while reading its disk and backing mount. Different rows can reflect
+different points in time. An attach or detach waits for readers to finish.
+The CLI commands `attach`, `detach`, and `remove` and the app’s attach and
+detach operations share the namespace writer lock. `add` saves configuration
+through the daemon independently of this lock.
+
+| DEVICE | Meaning |
+| --- | --- |
+| `/dev/disk18` | DiskImages lists this whole disk and the namespace has its expected backing mount for the current account. |
+| `/dev/disk18 (stale)` | DiskImages still lists the whole disk, but the expected backing mount is missing. |
+| `-` | DiskImages lists no whole disk for this account's namespace image. |
+
+A release `iscsid` requires the project's Developer ID signed `iscsictl`.
+For a SwiftPM development build, use a debug daemon in the development VM.
 
 Remove uses the same host, port, subsystem NQN, and namespace ID to find and
 delete the saved target through the daemon's XPC interface. It prints the removed

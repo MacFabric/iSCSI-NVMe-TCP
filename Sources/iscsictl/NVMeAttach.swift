@@ -24,12 +24,12 @@ struct NVMeAttach: ParsableCommand {
             throw NamespaceError("Namespace is already mounted at \(other.on). Detach it there first.")
         }
         let existingMount = mounts.first { $0.on == volume.path }
-        if let existingMount, existingMount.from != resource.absoluteString &&
-            !existingMount.from.hasPrefix(resource.absoluteString + "?") {
+        if let existingMount, !namespaceMountMatches(existingMount, volume: volume, resource: resource) {
             throw NamespaceError("Unexpected mount at \(volume.path).")
         }
         let wasMounted = existingMount != nil
-        let imagePath = volume.appendingPathComponent("lun0.img").path
+        let image = namespaceImage(in: volume)
+        let imagePath = image.path
         let device = try namespaceDevice(image: imagePath)
         switch ImageAttachPlan.decide(fskitWasMounted: wasMounted, existingDevice: device) {
         case .reuse(let disk):
@@ -54,7 +54,6 @@ struct NVMeAttach: ParsableCommand {
             if !wasMounted {
                 try runNamespaceCommand("/sbin/mount", ["-F", "-t", "iSCSI", resource.absoluteString, volume.path])
             }
-            let image = volume.appendingPathComponent("lun0.img")
             let file = try FileHandle(forReadingFrom: image)
             defer { try? file.close() }
             let prefix = try file.read(upToCount: PartitionTableProbe.prefixLength) ?? Data()
@@ -79,8 +78,7 @@ struct NVMeAttach: ParsableCommand {
                     // mount can establish the volume before returning an error
                     // or being terminated. Inspect the current mount table.
                     if let mount = try namespaceMounts().first(where: { $0.on == volume.path }) {
-                        guard mount.from == resource.absoluteString ||
-                            mount.from.hasPrefix(resource.absoluteString + "?") else {
+                        guard namespaceMountMatches(mount, volume: volume, resource: resource) else {
                             throw NamespaceError("Unexpected mount during cleanup at \(volume.path).")
                         }
                         try unmountNamespace(volume.path)

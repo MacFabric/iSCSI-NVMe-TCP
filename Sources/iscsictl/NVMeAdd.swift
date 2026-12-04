@@ -1,4 +1,5 @@
 import ArgumentParser
+import iSCSIDaemon
 import Foundation
 import InitiatorShared
 import iSCSIKit
@@ -38,6 +39,57 @@ struct NVMeAdd: ParsableCommand {
     }
 }
 
+struct NVMeList: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "list",
+        abstract: "List saved namespace targets for the current user."
+    )
+
+    func run() throws {
+        for line in try Self.table(for: namespaceTargets()) { print(line) }
+    }
+
+    static func table(for records: [TargetRecord]) throws -> [String] {
+        let header = ["HOST", "PORT", "SUBSYSTEM", "NSID", "DEVICE"]
+        let rows = try [header] + records.filter(\.isNVMe).map { try Self.row(for: $0) }
+        let widths = header.indices.map { column in rows.map { $0[column].count }.max() ?? 0 }
+        return rows.map { row in
+            let fields = row.enumerated().map { column, value in
+                guard column < row.count - 1 else { return value }
+                return value + String(repeating: " ", count: widths[column] - value.count)
+            }
+            return fields.joined(separator: "  ")
+        }
+    }
+
+    static func row(for record: TargetRecord, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                    images: () throws -> [[String: Any]] = namespaceImages,
+                    mounts: () throws -> [MountTableEntry] = namespaceMounts) throws -> [String] {
+        let volume = namespaceVolume(for: record, home: home)
+        let fields = [record.host, String(record.port), record.targetIQN, String(record.lun)]
+        return try withNamespaceReadLock(at: volume) {
+            let image = namespaceImage(in: volume)
+            guard let device = NamespaceLifecycle.device(in: try images(), imagePath: image.path) else {
+                return fields + ["-"]
+            }
+            let resource = MountResourceURL.make(host: record.host, port: record.port,
+                                                 target: record.targetIQN, lun: record.lun)
+            func hasBackingMount() throws -> Bool {
+                guard let resource else { return false }
+                return try mounts().contains { namespaceMountMatches($0, volume: volume, resource: resource) }
+            }
+            if try hasBackingMount() { return fields + [device] }
+
+            // External tools can reattach the image and reuse the same disk number.
+            guard let current = NamespaceLifecycle.device(in: try images(), imagePath: image.path) else {
+                return fields + ["-"]
+            }
+            let currentMounted = try hasBackingMount()
+            return fields + [currentMounted ? current : current + " (stale)"]
+        }
+    }
+}
+
 struct NVMeRemove: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
@@ -57,12 +109,27 @@ struct NVMeRemove: ParsableCommand {
             print("Target is not saved.")
             return
         }
-        // Share attach/detach's namespace lock so an attachment cannot start
-        // between checking the disk state and deleting its configuration.
-        try namespace.withVolume(record: record) { _, volume in
-            try Self.remove(record: record, volume: volume)
+        let removed = try Self.removeIfStillSaved(record, volume: namespaceVolume(for: record))
+        print(removed ? "Target removed: \(record.id)" : "Target is not saved.")
+    }
+
+    static func removeIfStillSaved(_ expected: TargetRecord, volume: URL,
+                                   targets: () throws -> [TargetRecord] = namespaceTargets,
+                                   remove: (TargetRecord, URL) throws -> Void = { try Self.remove(record: $0, volume: $1) }) throws -> Bool {
+        try withNamespaceWriteLock(at: volume) {
+            let records = try targets()
+            let sameID = records.filter { $0.id == expected.id }
+            guard sameID.count <= 1 else { throw TargetRemovalError.duplicateID }
+            if let current = sameID.first {
+                guard current == expected else { throw TargetRemovalError.changed }
+                try remove(expected, volume)
+                return true
+            }
+            guard NamespaceLifecycle.record(in: records, host: expected.host, port: expected.port,
+                                            subsystem: expected.targetIQN, nsid: expected.lun) == nil
+            else { throw TargetRemovalError.changed }
+            return false
         }
-        print("Target removed: \(record.id)")
     }
 
     /// Called while holding the namespace lock. Inject I/O so refusal and
@@ -80,7 +147,7 @@ struct NVMeRemove: ParsableCommand {
         guard !mounted else {
             throw NamespaceError("Device is in use; cannot remove namespace. Run nvme detach first.")
         }
-        let disk = try device(volume.appendingPathComponent("lun0.img").path)
+        let disk = try device(namespaceImage(in: volume).path)
         guard !NamespaceLifecycle.isAttached(mounted: mounted, device: disk) else {
             throw NamespaceError("Device is in use; cannot remove namespace. Run nvme detach first.")
         }
