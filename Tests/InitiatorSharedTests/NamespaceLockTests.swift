@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import InitiatorShared
+@testable import InitiatorShared
 import Testing
 
 struct NamespaceLockTests {
@@ -66,6 +66,37 @@ struct NamespaceLockTests {
         defer { removeLockFiles(for: volume) }
         let permission = try await NamespaceWriteLock.acquireForEjectCleanup(at: volume) { nil }
         #expect(permission != nil)
+    }
+
+    @Test func cliWaitReportsContentionOnceAcrossBothLocks() throws {
+        let volume = URL(fileURLWithPath: "/tmp/test-namespace")
+        var wait = NamespaceLockWait(volume: volume)
+        var messages: [String] = []
+        wait.report = { messages.append($0) }
+        try wait.acquire {}
+        #expect(messages.isEmpty)
+        for _ in 0..<2 {
+            var firstAttempt = true
+            try wait.acquire {
+                if firstAttempt {
+                    firstAttempt = false
+                    throw POSIXError(.EAGAIN)
+                }
+            }
+        }
+        #expect(messages.count == 1)
+        #expect(messages.first?.contains(volume.lastPathComponent) == true)
+    }
+
+    @Test func cliWaitTimesOutWithoutEnteringTheCriticalSection() {
+        var wait = NamespaceLockWait(volume: URL(fileURLWithPath: "/tmp/test-namespace"))
+        wait.timeout = 0.01
+        var warnings = 0
+        wait.report = { _ in warnings += 1 }
+        #expect(throws: NamespaceLockWait.Timeout.self) {
+            try wait.acquire { throw POSIXError(.EAGAIN) }
+        }
+        #expect(warnings == 1)
     }
 
     private func removeLockFiles(for volume: URL) {

@@ -32,7 +32,9 @@ while reading its disk and backing mount. Different rows can reflect
 different points in time. An attach or detach waits for readers to finish.
 The CLI commands `attach`, `detach`, and `remove` and the app’s attach and
 detach operations share the namespace writer lock. `add` saves configuration
-through the daemon independently of this lock.
+through the daemon independently of this lock. When a namespace lock is busy,
+the CLI prints a waiting message to stderr and retries for up to 30 seconds
+before reporting a timeout. For `list`, the limit applies to each namespace.
 
 | DEVICE | Meaning |
 | --- | --- |

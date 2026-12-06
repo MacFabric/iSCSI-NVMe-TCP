@@ -44,9 +44,10 @@ public final class NamespaceWriteLock: Sendable {
         snapshot = try NamespaceFileLock(path: volume.path + ".snapshot.lock")
     }
 
-    fileprivate func lockForWriting() throws {
-        try writer.lock(LOCK_EX)
-        try snapshot.lock(LOCK_EX)
+    fileprivate func lockForWriting(at volume: URL) throws {
+        var wait = NamespaceLockWait(volume: volume)
+        try wait.acquire { try writer.lock(LOCK_EX | LOCK_NB) }
+        try wait.acquire { try snapshot.lock(LOCK_EX | LOCK_NB) }
     }
 
     public static func acquire(at volume: URL) async throws -> NamespaceWriteLock {
@@ -68,14 +69,49 @@ public final class NamespaceWriteLock: Sendable {
     }
 }
 
+/// One CLI namespace operation shares its warning and time budget across locks.
+struct NamespaceLockWait {
+    let volume: URL
+    var timeout: TimeInterval = 30
+    var report: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+    private var deadline: TimeInterval?
+
+    init(volume: URL) { self.volume = volume }
+
+    struct Timeout: LocalizedError {
+        let errorDescription: String?
+    }
+
+    mutating func acquire(_ tryLock: () throws -> Void) throws {
+        while true {
+            do {
+                try tryLock()
+                return
+            } catch let error as POSIXError where error.code.rawValue == EWOULDBLOCK {
+                let now = ProcessInfo.processInfo.systemUptime
+                let end = deadline ?? (now + timeout)
+                if deadline == nil {
+                    deadline = end
+                    report("Waiting for another operation on namespace \(volume.lastPathComponent)…")
+                }
+                Thread.sleep(forTimeInterval: max(0, min(0.05, end - now)))
+                if ProcessInfo.processInfo.systemUptime >= end {
+                    throw Timeout(errorDescription: "Timed out after \(timeout.formatted()) seconds waiting for another operation on namespace \(volume.lastPathComponent).")
+                }
+            }
+        }
+    }
+}
+
 public func withNamespaceWriteLock<T>(at volume: URL, _ body: () throws -> T) throws -> T {
     let lock = try NamespaceWriteLock(volume: volume)
-    try lock.lockForWriting()
+    try lock.lockForWriting(at: volume)
     return try withExtendedLifetime(lock, body)
 }
 
 public func withNamespaceReadLock<T>(at volume: URL, _ body: () throws -> T) throws -> T {
     let lock = try NamespaceFileLock(path: volume.path + ".snapshot.lock")
-    try lock.lock(LOCK_SH)
+    var wait = NamespaceLockWait(volume: volume)
+    try wait.acquire { try lock.lock(LOCK_SH | LOCK_NB) }
     return try withExtendedLifetime(lock, body)
 }
