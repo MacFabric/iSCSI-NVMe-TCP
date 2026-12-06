@@ -60,11 +60,11 @@ public final class NamespaceWriteLock: Sendable {
     /// Finder's eject notification describes an earlier attachment. Probe again
     /// under the writer lock before allowing cleanup of anything at its path.
     public static func acquireForEjectCleanup(at volume: URL,
-                                              isImageAttached: @Sendable () async -> Bool) async throws -> NamespaceWriteLock? {
+                                              imageListed: @Sendable () async -> Bool?) async throws -> NamespaceWriteLock? {
         let lock = try await acquire(at: volume)
-        let attached = await isImageAttached()
+        let listed = await imageListed()
         try Task.checkCancellation()
-        return attached ? nil : lock
+        return listed == true ? nil : lock
     }
 }
 

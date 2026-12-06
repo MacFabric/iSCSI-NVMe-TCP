@@ -443,7 +443,10 @@ final class AttachmentManager: ObservableObject {
             // forced detach is the only thing that frees DiskArbitration —
             // and every disk client on the Mac with it.
             guard let left = attachments.first(where: { $0.tag == orphan.tag }),
-                  left.volumePaths.isEmpty else { return }
+                  left.volumePaths.isEmpty else {
+                attachLog.notice("after \(cause, privacy: .public): skipping forced cleanup of \(orphan.tag, privacy: .public) because the attachment is gone or has mounted volumes")
+                return
+            }
             attachLog.notice("after \(cause, privacy: .public): forcing the layers beneath it")
             do { try await performDetach(tag: orphan.tag, force: true, afterEject: true) } catch {
                 attachLog.error("after \(cause, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -818,11 +821,15 @@ final class AttachmentManager: ObservableObject {
         detachBegan(tag)
         defer { detachEnded(tag) }
         let hidden = Self.hiddenDirectory(tag: tag)
+        let imagePath = hidden.appendingPathComponent("lun0.img").path
         let namespaceLock: NamespaceWriteLock
         if afterEject {
-            guard let cleanupLock = try await NamespaceWriteLock.acquireForEjectCleanup(at: hidden, isImageAttached: {
-                await Self.isImageAttached(tag: tag)
-            }) else { return }
+            guard let cleanupLock = try await NamespaceWriteLock.acquireForEjectCleanup(at: hidden, imageListed: {
+                await Task.detached { Self.imageListed(imagePath) }.value
+            }) else {
+                attachLog.notice("skipping eject cleanup of \(tag, privacy: .public): hdiutil still lists \(imagePath, privacy: .public)")
+                return
+            }
             namespaceLock = cleanupLock
         } else {
             namespaceLock = try await NamespaceWriteLock.acquire(at: hidden)
@@ -830,7 +837,6 @@ final class AttachmentManager: ObservableObject {
         defer { withExtendedLifetime(namespaceLock) {} }
         try Task.checkCancellation()
         let hiddenPath = hidden.path
-        let imagePath = hidden.appendingPathComponent("lun0.img").path
 
         // The teardown blocks: `diskutil unmountDisk` flushes and `hdiutil
         // detach` waits on the device, and both hang indefinitely while the

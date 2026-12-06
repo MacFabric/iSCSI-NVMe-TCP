@@ -61,6 +61,13 @@ struct NamespaceLockTests {
         #expect(absent != nil)
     }
 
+    @Test func ejectCleanupProceedsWhenImageProbeGivesNoAnswer() async throws {
+        let volume = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { removeLockFiles(for: volume) }
+        let permission = try await NamespaceWriteLock.acquireForEjectCleanup(at: volume) { nil }
+        #expect(permission != nil)
+    }
+
     private func removeLockFiles(for volume: URL) {
         for suffix in [".lock", ".snapshot.lock"] {
             try? FileManager.default.removeItem(atPath: volume.path + suffix)
