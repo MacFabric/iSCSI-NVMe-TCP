@@ -23,6 +23,7 @@ final class ManualClock: Clock, @unchecked Sendable {
     private var current = Instant(offset: .zero)
     private var sleepers: [Sleeper] = []
     private var lastID = 0
+    private let sleepEvents = AsyncStream<Instant>.makeStream()
 
     var now: Instant { lock.withLock { current } }
     var minimumResolution: Duration { .zero }
@@ -44,6 +45,7 @@ final class ManualClock: Clock, @unchecked Sendable {
                 } else {
                     sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
                     lock.unlock()
+                    sleepEvents.continuation.yield(deadline)
                 }
             }
         } onCancel: {
@@ -53,6 +55,11 @@ final class ManualClock: Clock, @unchecked Sendable {
             }
             cancelled?.continuation.resume(throwing: CancellationError())
         }
+    }
+
+    /// Waits for the driver to register a sleep at this offset from launch.
+    func waitForSleep(until offset: Duration) async {
+        for await deadline in sleepEvents.stream where deadline.offset == offset { return }
     }
 
     /// Moves time on and wakes every sleeper whose deadline has come, earliest

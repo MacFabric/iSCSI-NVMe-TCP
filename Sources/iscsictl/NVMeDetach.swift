@@ -16,11 +16,10 @@ struct NVMeDetach: ParsableCommand {
         try namespace.withVolume { resource, volume in
             let mounts = try namespaceMounts()
             let mount = mounts.first { $0.on == volume.path }
-            if let mount, mount.from != resource.absoluteString &&
-                !mount.from.hasPrefix(resource.absoluteString + "?") {
+            if let mount, !namespaceMountMatches(mount, volume: volume, resource: resource) {
                 throw NamespaceError("Unexpected mount at \(volume.path).")
             }
-            let image = volume.appendingPathComponent("lun0.img").path
+            let image = namespaceImage(in: volume).path
             let device = try namespaceDevice(image: image)
             guard NamespaceLifecycle.isAttached(mounted: mount != nil, device: device) else {
                 throw NamespaceError("Namespace is not attached: \(resource.absoluteString)")
