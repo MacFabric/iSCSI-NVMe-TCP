@@ -9,6 +9,13 @@ The tool is installed at
 `/Applications/iSCSI Initiator.app/Contents/MacOS/iscsictl`.
 Setup can add a link in `/usr/local/bin` so it can be invoked as `iscsictl`.
 
+Run `iscsictl nvme show-hostnqn` to print this Mac's default host NQN on one
+line. Use this value in the NAS allowed-hosts list. The command reads the
+platform UUID locally and works without a running daemon or a target connection.
+For a test connection, `discover`, `verify`, and the bench commands can present
+a different identity using `--host-nqn` or `NVME_HOST_NQN`. The command-line
+option takes precedence. `show-hostnqn` always prints the platform-derived value.
+
 Run these commands as the logged-in user. Replace the placeholder values first:
 
 ```bash
