@@ -501,17 +501,17 @@ jobs:
         run: |
           set -euo pipefail
           eval "$(python3 - build/release-metadata.json <<'PY'
-import json, shlex, sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    meta = json.load(f)
-for k in ("VERSION", "BUILD_NUMBER", "ED_SIGNATURE", "ED_LENGTH",
-          "ASSET_URL", "MIN_SYSTEM", "DMG_NAME", "TARGET_SHA"):
-    v = meta.get(k)
-    if not isinstance(v, str) or not v:
-        raise SystemExit(f"missing metadata key: {k}")
-    print(f"{k}={shlex.quote(v)}")
-PY
-)"
+          import json, shlex, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              meta = json.load(f)
+          for k in ("VERSION", "BUILD_NUMBER", "ED_SIGNATURE", "ED_LENGTH",
+                    "ASSET_URL", "MIN_SYSTEM", "DMG_NAME", "TARGET_SHA"):
+              v = meta.get(k)
+              if not isinstance(v, str) or not v:
+                  raise SystemExit(f"missing metadata key: {k}")
+              print(f"{k}={shlex.quote(v)}")
+          PY
+          )"
           DMG="build/${DMG_NAME}"
           [ -f "$DMG" ] && [ ! -L "$DMG" ] || { echo "::error::DMG missing: $DMG"; exit 1; }
           if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
