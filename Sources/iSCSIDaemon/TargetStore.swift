@@ -70,10 +70,7 @@ public actor TargetStore {
             records.removeAll { $0.id != incoming.id && Self.isSameTarget($0, incoming) }
         } else if let index = records.firstIndex(where: { $0.id == record.id }) {
             let existing = records[index]
-            let portalChanged = existing.host.caseInsensitiveCompare(incoming.host) != .orderedSame
-                || existing.port != incoming.port
-                || existing.targetIQN != incoming.targetIQN
-            if portalChanged {
+            if !existing.keepsSecrets(as: incoming) {
                 try onPortalChange(existing.id)
             }
             records[index] = incoming

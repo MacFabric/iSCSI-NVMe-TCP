@@ -111,6 +111,12 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var targets: [TargetRecord] = []
+    /// Counts reads of the target list. A secret can change with the record
+    /// left as it was (a new secret typed and nothing else), so what shows
+    /// whether a target's secret is saved (`TargetWarningsView`) asks again
+    /// on this and not on the record alone. Every save reads the list after
+    /// its secret calls.
+    @Published private(set) var targetListReads = 0
     /// The saved servers as the daemon last listed them, read in the same
     /// pass as `targets`: the only servers ever sent back to it. Empty
     /// against a daemon too old to keep any, and until a list succeeds. The
@@ -319,6 +325,7 @@ final class AppModel: ObservableObject {
     /// target at a new address is what makes the daemon add one.
     private func readTargetList(reportingErrors: Bool = true) async throws {
         targets = try await DaemonConnection.listTargets()
+        targetListReads += 1
         await readServers(reportingErrors: reportingErrors)
     }
 
@@ -679,6 +686,7 @@ final class AppModel: ObservableObject {
             // succeeded before setCHAPSecret failed) so UI matches daemon state.
             if let refreshed = try? await DaemonConnection.listTargets() {
                 targets = refreshed
+                targetListReads += 1
             }
             present(error, doing: String(localized: "Saving “\(target.displayName)”"))
         }

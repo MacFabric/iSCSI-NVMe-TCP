@@ -72,7 +72,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_EMIT_LOC_STRINGS: YES
     MARKETING_VERSION: "1.0.1"
-    CURRENT_PROJECT_VERSION: "62"
+    CURRENT_PROJECT_VERSION: "63"
 
 targets:
   # ---- Container app ----
@@ -171,11 +171,12 @@ targets:
     settings:
       base:
         PRODUCT_NAME: iscsid
-        # Embed a reverse-DNS Info.plist section so iscsid signs with a stable
-        # identifier (me.herko.iSCSIInitiator.iscsid) rather than plain `iscsid`.
-        PRODUCT_BUNDLE_IDENTIFIER: me.herko.iSCSIInitiator.iscsid
-        GENERATE_INFOPLIST_FILE: YES
-        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        # No embedded Info.plist, unlike iscsictl: the daemon signs as plain
+        # `iscsid`, and must keep doing so. launchd stores the signing
+        # identifier in the job's launch constraint when the job is first
+        # registered, and an update keeps that constraint. A daemon signed
+        # under any other identifier then fails every launch (exit 78,
+        # EX_CONFIG) until the Mac restarts (docs/daemon-registration.md).
         # Required for notarization, and required of anything a hardened app
         # launches. release.sh asserts it on every Mach-O in the bundle.
         ENABLE_HARDENED_RUNTIME: YES

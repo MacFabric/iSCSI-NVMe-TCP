@@ -281,8 +281,13 @@ struct TargetEditor: View {
                 if !isNVMe {
                     Section(String(localized: "Authentication")) {
                         TextField(String(localized: "CHAP user"), text: $chapUser)
-                        SecureField(hasStoredSecret ? String(localized: "Saved — type to replace") : String(localized: "CHAP secret"),
+                        SecureField(storedSecretKept ? String(localized: "Saved — type to replace") : String(localized: "CHAP secret"),
                                     text: $chapSecret)
+                        if secretLostByEdit {
+                            Text(String(localized: "The saved secret is deleted when the address, port or target name changes, so it is never sent to another machine. Type the secret for the new address."))
+                                .font(.caption)
+                                .foregroundStyle(chapSecret.isEmpty ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        }
                         // Enforced, not just advised. RFC 7143 §12.1.1 sets 12 bytes
                         // as the floor, and the error a target returns for a short
                         // secret says only "authentication failure", which sends
@@ -302,7 +307,7 @@ struct TargetEditor: View {
                 Section(String(localized: "Verify the target")) {
                     TextField(String(localized: "Mutual CHAP user"), text: $mutualChapUser,
                               prompt: Text(String(localized: "optional")))
-                    SecureField(hasStoredMutualSecret ? String(localized: "Saved — type to replace")
+                    SecureField(storedMutualSecretKept ? String(localized: "Saved — type to replace")
                                                       : String(localized: "Mutual CHAP secret"),
                                 text: $mutualChapSecret)
                     // Its own section because it does the opposite job to the
@@ -438,11 +443,33 @@ struct TargetEditor: View {
             || (!mutualChapSecret.isEmpty && mutualChapSecret.utf8.count < 12)
     }
 
+    /// Whether the endpoint typed now keeps this target's saved secrets. The
+    /// daemon deletes them on Save when the address, port or target name
+    /// changes (`TargetRecord.keepsSecrets`), so past that edit a stored
+    /// secret is no secret at all: it must not read "Saved", or satisfy
+    /// `credentialIncomplete`. Before 1.0.1's fix it did both, and the edit
+    /// saved a CHAP user with nothing behind it.
+    private var endpointKeepsSecrets: Bool {
+        guard let existing else { return false }
+        return existing.keepsSecrets(host: TargetPortal.host(typed: host),
+                                     port: UInt16(port) ?? existing.port,
+                                     targetIQN: targetIQN.trimmingCharacters(in: .whitespaces))
+    }
+
+    private var storedSecretKept: Bool { hasStoredSecret && endpointKeepsSecrets }
+    private var storedMutualSecretKept: Bool { hasStoredMutualSecret && endpointKeepsSecrets }
+
+    /// A saved secret this edit would delete, with CHAP still on.
+    private var secretLostByEdit: Bool {
+        hasStoredSecret && !endpointKeepsSecrets
+            && !chapUser.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// A CHAP user with no secret, stored or typed — the state that used to save
     /// happily and then fail at login, or worse, log in with no authentication.
     private var credentialIncomplete: Bool {
         !chapUser.trimmingCharacters(in: .whitespaces).isEmpty
-            && chapSecret.isEmpty && !hasStoredSecret
+            && chapSecret.isEmpty && !storedSecretKept
     }
 
     /// Mutual CHAP with a name but no secret. The daemon refuses this rather
@@ -456,7 +483,7 @@ struct TargetEditor: View {
     private var mutualHalfConfigured: Bool {
         guard CHAP.mutualIsOffered else { return false }
         return !mutualChapUser.trimmingCharacters(in: .whitespaces).isEmpty
-            && mutualChapSecret.isEmpty && !hasStoredMutualSecret
+            && mutualChapSecret.isEmpty && !storedMutualSecretKept
     }
 
     /// An NQN that is only its prefix, or an NVMe namespace 0 (reserved),

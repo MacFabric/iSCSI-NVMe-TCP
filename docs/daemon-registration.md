@@ -123,6 +123,47 @@ image. The image then could not be ejected ("Resource busy"); once that
 every attach failed with an I/O error
 (`docs/backend-a-fskit-notes.md`, "What LaunchServices keeps after a DMG").
 
+## The daemon's signing identifier cannot change (1.0.1)
+
+`iscsid` signs as plain `iscsid`, its file name, and has to stay that way.
+When the job is first registered, launchd records a launch constraint for
+it, visible as `LWCR` in `sudo launchctl print
+system/me.herko.iSCSIInitiator.daemon`:
+
+```
+LWCR = {
+    "reqs" => {
+        "signing-identifier" => "iscsid"
+        "team-identifier" => "4A27X5PJP3"
+        ...
+```
+
+An update keeps that record. Build 62.1 embedded an Info.plist in `iscsid`,
+so it signed as `me.herko.iSCSIInitiator.iscsid`. On the 27.2 VM
+(2026-12-09), replacing 61.30 with it the way Sparkle does left launchd
+refusing every launch: `last exit code = 78: EX_CONFIG`, `runs` climbing,
+`properties = ... needs LWCR update`, and no daemon. Setup's Reinstall
+(unregister, then register) and approving again in Login Items both kept the
+old constraint. A fresh install never shows this, since there is no earlier
+record to disagree with.
+
+A restart is not a reliable way out. Once it appeared to fix it; going back
+from 62.1 to 61.30 and restarting did not, and the constraint still named the
+62.1 identifier afterwards. What cleared it every time, on 27.2 and 26.x
+alike, was removing the job and registering it again:
+
+```sh
+sudo launchctl bootout system/me.herko.iSCSIInitiator.daemon
+```
+
+then Setup's Reinstall, and on 27.2 approving the service again in Login
+Items. With 62.2, which signs as `iscsid` again, the update from 61.30
+needed only Setup's Reinstall and kept its approval.
+
+`release.sh` asserts the identifier for that reason. Changing it would need a
+migration that runs that `bootout` as root on every updated Mac, and the app
+has no privileged path that should do it.
+
 ## Development cleanup
 
 A registration made from `build/export/` survives the next `release.sh`, which

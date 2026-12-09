@@ -153,6 +153,20 @@ public struct TargetRecord: Codable, Sendable, Equatable, Identifiable {
         guard let gb = localCacheGB, (1 ... 16).contains(gb) else { return 0 }
         return gb << 30
     }
+
+    /// Whether an edit to this endpoint keeps the target's CHAP secrets. The
+    /// daemon deletes them when a saved target is pointed at another host,
+    /// port or target name, so a secret typed for one machine is never sent
+    /// to another (`TargetStore.save`). The host is compared without case;
+    /// the unit, display name and CHAP user do not matter.
+    public func keepsSecrets(host: String, port: UInt16, targetIQN: String) -> Bool {
+        self.host.caseInsensitiveCompare(host) == .orderedSame
+            && self.port == port && self.targetIQN == targetIQN
+    }
+
+    public func keepsSecrets(as edited: TargetRecord) -> Bool {
+        keepsSecrets(host: edited.host, port: edited.port, targetIQN: edited.targetIQN)
+    }
 }
 
 /// How much speculation a LUN's access pattern justifies.
