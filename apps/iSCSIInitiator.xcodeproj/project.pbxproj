@@ -1085,7 +1085,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 61;
+				CURRENT_PROJECT_VERSION = 62;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 4A27X5PJP3;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1105,7 +1105,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1227,7 +1227,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 61;
+				CURRENT_PROJECT_VERSION = 62;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 4A27X5PJP3;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1241,7 +1241,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1342,7 +1342,7 @@
 			repositoryURL = "https://github.com/MacFabric/FabricKit";
 			requirement = {
 				kind = exactVersion;
-				version = 0.1.2;
+				version = 0.1.3;
 			};
 		};
 		D85DA11661A4B873530570D1 /* XCRemoteSwiftPackageReference "swift-argument-parser" */ = {
@@ -1358,7 +1358,7 @@
 			repositoryURL = "https://github.com/MacFabric/NVMeKit";
 			requirement = {
 				kind = exactVersion;
-				version = 0.1.3;
+				version = 0.1.4;
 			};
 		};
 		E85A5533EEC26F09E9923D43 /* XCRemoteSwiftPackageReference "iSCSIKit" */ = {
@@ -1366,7 +1366,7 @@
 			repositoryURL = "https://github.com/MacFabric/iSCSIKit";
 			requirement = {
 				kind = exactVersion;
-				version = 0.1.2;
+				version = 0.1.3;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
