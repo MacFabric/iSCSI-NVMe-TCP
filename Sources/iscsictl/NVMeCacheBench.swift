@@ -69,8 +69,9 @@ struct NVMeCacheBench: AsyncParsableCommand {
     var seed: UInt64 = 1
 
     func validate() throws {
-        guard reads > 0, readSize > 0, regionMB > 0, threads >= 1, burst >= 1 else {
-            throw ValidationError("--reads, --read-size, --region-mb, --threads and --burst must be positive")
+        guard reads > 0, readSize > 0, regionMB > 0, offsetMB >= 0,
+              threads >= 1, threads <= 256, burst >= 1 else {
+            throw ValidationError("--reads, --read-size, --region-mb, --threads (1...256) and --burst must be positive, and --offset-mb non-negative")
         }
     }
 
@@ -79,14 +80,16 @@ struct NVMeCacheBench: AsyncParsableCommand {
         try await controller.activate()
         let device = NVMeBlockDevice(controller: controller, nsid: nsid)
         let (blockSize, blockCount) = try await device.readCapacity()
-        let capacity = UInt64(blockSize) * blockCount
+        let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
         guard readSize % blockSize == 0 else {
             throw ValidationError("--read-size must be a multiple of the \(blockSize)-byte block")
         }
         let modes: [Mode] = readAround == .both ? [.fixed, .adaptive] : [readAround]
-        let region = UInt64(regionMB) << 20
-        let first = UInt64(offsetMB) << 20
-        guard first + region * UInt64(modes.count) <= capacity else {
+        let (region, regOverflow) = UInt64(regionMB).multipliedReportingOverflow(by: 1_048_576)
+        let (first, offOverflow) = UInt64(offsetMB).multipliedReportingOverflow(by: 1_048_576)
+        let (totalRegions, totOverflow) = region.multipliedReportingOverflow(by: UInt64(modes.count))
+        let (spanEnd, endOverflow) = first.addingReportingOverflow(totalRegions)
+        guard !regOverflow, !offOverflow, !totOverflow, !endOverflow, spanEnd <= capacity else {
             throw ValidationError("the namespace holds \(capacity >> 20) MiB; "
                                   + "\(modes.count) region(s) of \(regionMB) MiB from \(offsetMB) MiB do not fit")
         }

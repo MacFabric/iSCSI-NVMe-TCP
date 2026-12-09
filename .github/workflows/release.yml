@@ -45,7 +45,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 # Never two releases at once. They would race on the appcast commit, and the
 # loser would silently drop the winner's entry.
@@ -55,7 +55,13 @@ concurrency:
 
 jobs:
   release:
-    name: Build, notarize, publish
+    name: Build, notarize, sign
+    # Protected GitHub Environment: configure required reviewers and allowed
+    # branches/tags in Settings -> Environments -> release so unreviewed
+    # branches or a single compromised credential cannot reach signing keys.
+    environment: release
+    permissions:
+      contents: read
     # GitHub's Xcode 27 image: macOS 27, Apple silicon. The same image and
     # pinned Xcode as ci.yml, so a release builds with what CI checked.
     runs-on: xcode-27
@@ -235,27 +241,27 @@ jobs:
           fi
           echo "version $version, build $build"
 
-      # A dedicated keychain, thrown away with the runner. Importing into the
-      # login keychain would work too, but this makes the blast radius obvious
-      # and lets the cleanup step be unconditional.
-      - name: Import the Developer ID certificate
+      # A dedicated throwaway keychain holding both Developer ID and Apple
+      # Development identities. Both imports run in a single step so the random
+      # keychain password stays a local shell variable and is never written to
+      # GITHUB_ENV.
+      - name: Import signing certificates
         env:
-          CERT_P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
-          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+          DEVID_CERT_P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
+          DEVID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_DEV_CERT_P12: ${{ secrets.APPLE_DEV_CERT_P12 }}
+          APPLE_DEV_CERT_PASSWORD: ${{ secrets.APPLE_DEV_CERT_PASSWORD }}
           # Same team release.sh asserts on every Mach-O it signs.
           TEAM_ID: "4A27X5PJP3"
         run: |
           set -euo pipefail
-          [ -n "$CERT_P12" ] || { echo "::error::DEVELOPER_ID_CERT_P12 is not set"; exit 1; }
+          umask 077
+          [ -n "$DEVID_CERT_P12" ] || { echo "::error::DEVELOPER_ID_CERT_P12 is not set"; exit 1; }
+          [ -n "$APPLE_DEV_CERT_P12" ] || { echo "::error::APPLE_DEV_CERT_P12 is not set"; exit 1; }
           KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
           KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
           echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
-          # Needed again by the Apple Development import step, to re-run
-          # set-key-partition-list after its identity lands in the same
-          # keychain. A step's local variables do not survive to the next
-          # step; GITHUB_ENV is what does. The keychain itself is thrown away
-          # with the runner at the end of the job either way.
-          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> "$GITHUB_ENV"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           # -lut without -l: no auto-lock timeout partway through a 40-minute
@@ -263,211 +269,79 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
 
-          # Not folded into the redirect below: under `set -e` a failing decode
-          # aborts the step with no output at all, which is the least helpful
-          # possible response to a malformed secret.
-          if ! printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12" 2>/dev/null; then
-            echo "::error::DEVELOPER_ID_CERT_P12 is not valid base64."
-            echo "Re-set it with:  base64 < DeveloperID.p12 | gh secret set DEVELOPER_ID_CERT_P12"
-            exit 1
-          fi
-
-          # `security import` answers all three of its failure modes with the
-          # same sentence — "MAC verification failed during PKCS12 import (wrong
-          # password?)". Measured: a wrong password, a password carrying a
-          # trailing newline from transport, and a .p12 written by OpenSSL 3
-          # rather than Keychain Access are indistinguishable in that output, and
-          # only one of them is about the password. Separate them here.
-
-          # The MAC algorithm sits in the PKCS#12 MacData and reads without a
-          # password. Keychain Access writes SHA-1; OpenSSL 3 defaults to
-          # SHA-256, which macOS's importer cannot verify at all — so it reports
-          # a password problem for a file that no password would open.
-          #
-          # Finding no MAC at all is the "this is not a .p12" case, and it is
-          # this probe rather than anything cheaper that catches it: macOS
-          # `base64 --decode` accepts arbitrary garbage with exit 0, and
-          # `openssl asn1parse` will parse the six bytes that fall out of it
-          # without complaint. Both measured.
-          # `|| true` is load-bearing. asn1parse exits non-zero on a file that is
-          # not DER, and under `set -e` + `pipefail` that aborts the step at the
-          # assignment — printing nothing, which is the one outcome this whole
-          # block exists to prevent. The empty result IS the signal; let it
-          # reach the test below.
-          macalg=$(/usr/bin/openssl asn1parse -inform der -in "$RUNNER_TEMP/cert.p12" 2>/dev/null \
-                   | awk '/OBJECT/ && /:sha/ {print $NF}' | tail -1 || true)
-          if [ -z "$macalg" ]; then
-            echo "::error::DEVELOPER_ID_CERT_P12 did not decode to a PKCS#12 file"
-            echo "($(wc -c < "$RUNNER_TEMP/cert.p12" | tr -d ' ') bytes, no MAC found)."
-            echo "Re-set it with:  base64 < DeveloperID.p12 | gh secret set DEVELOPER_ID_CERT_P12"
-            exit 1
-          fi
-          if [ "$macalg" != ":sha1" ] && [ "$macalg" != "sha1" ]; then
-            echo "::error::this .p12 uses a $macalg MAC. macOS can only import SHA-1 PKCS#12."
-            echo "It was almost certainly written by OpenSSL 3 rather than exported from"
-            echo "Keychain Access. Either re-export from Keychain Access, or convert it:"
-            echo "  openssl pkcs12 -legacy -export -in modern.p12 -out legacy.p12 ..."
-            exit 1
-          fi
-
-          import_p12() {
-            security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$1" \
-              -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productsign \
-              >/dev/null 2>&1
-          }
-
-          if import_p12 "$CERT_PASSWORD"; then
-            echo "  certificate imported"
-          else
-            # A release should not die over whitespace a secret picked up in
-            # transit, but it should say that is what happened — otherwise the
-            # secret stays wrong and the next person debugs it again.
-            TRIMMED=$(printf '%s' "$CERT_PASSWORD" | tr -d '\r\n')
-            if [ "$TRIMMED" != "$CERT_PASSWORD" ] && import_p12 "$TRIMMED"; then
-              echo "::warning::DEVELOPER_ID_CERT_PASSWORD has a trailing newline. It worked"
-              echo "once trimmed, but re-set it to be rid of this: gh secret set DEVELOPER_ID_CERT_PASSWORD"
-            else
-              echo "::error::the .p12 is well-formed and SHA-1 MACed, so DEVELOPER_ID_CERT_PASSWORD"
-              echo "does not match the password the .p12 was exported with. This is the export"
-              echo "password you chose in Keychain Access, not your login password and not the"
-              echo "certificate's name."
+          decode_and_import() {
+            local b64="$1" pass="$2" secret_name="$3" pass_name="$4" p12_path="$5"
+            if ! printf '%s' "$b64" | base64 --decode > "$p12_path" 2>/dev/null; then
+              echo "::error::${secret_name} is not valid base64."
               exit 1
             fi
-          fi
-          rm -f "$RUNNER_TEMP/cert.p12"
+            local macalg
+            macalg=$(/usr/bin/openssl asn1parse -inform der -in "$p12_path" 2>/dev/null \
+                     | awk '/OBJECT/ && /:sha/ {print $NF}' | tail -1 || true)
+            if [ -z "$macalg" ]; then
+              echo "::error::${secret_name} did not decode to a PKCS#12 file"
+              echo "($(wc -c < "$p12_path" | tr -d ' ') bytes, no MAC found)."
+              rm -f "$p12_path"
+              exit 1
+            fi
+            if [ "$macalg" != ":sha1" ] && [ "$macalg" != "sha1" ]; then
+              echo "::error::${secret_name} uses a $macalg MAC. macOS can only import SHA-1 PKCS#12."
+              echo "Re-export from Keychain Access or convert with openssl pkcs12 -legacy."
+              rm -f "$p12_path"
+              exit 1
+            fi
+
+            if security import "$p12_path" -k "$KEYCHAIN" -P "$pass" \
+                 -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productsign \
+                 >/dev/null 2>&1; then
+              echo "  ${secret_name} imported"
+            else
+              local trimmed
+              trimmed=$(printf '%s' "$pass" | tr -d '\r\n')
+              if [ "$trimmed" != "$pass" ] && security import "$p12_path" -k "$KEYCHAIN" -P "$trimmed" \
+                   -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productsign \
+                   >/dev/null 2>&1; then
+                echo "::warning::${pass_name} has a trailing newline. Re-set it without one."
+              else
+                rm -f "$p12_path"
+                echo "::error::${pass_name} does not match the export password of ${secret_name}."
+                exit 1
+              fi
+            fi
+            rm -f "$p12_path"
+          }
+
+          decode_and_import "$DEVID_CERT_P12" "$DEVID_CERT_PASSWORD" \
+            DEVELOPER_ID_CERT_P12 DEVELOPER_ID_CERT_PASSWORD "$RUNNER_TEMP/cert.p12"
+          decode_and_import "$APPLE_DEV_CERT_P12" "$APPLE_DEV_CERT_PASSWORD" \
+            APPLE_DEV_CERT_P12 APPLE_DEV_CERT_PASSWORD "$RUNNER_TEMP/appledev.p12"
 
           # Without this, codesign gets a UI prompt nobody can answer and the
           # build hangs until the job times out.
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
 
-          # Put it in the search list so `security find-identity` — which
-          # release.sh uses in preflight — and codesign can both see it.
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
           security default-keychain -s "$KEYCHAIN"
 
           security find-identity -v -p codesigning "$KEYCHAIN"
 
-          # Importing the wrong .p12 succeeds. `security find-identity` then
-          # exits 0 while reporting "0 valid identities found", and the run gets
-          # all the way to the archive before signing fails for a reason that
-          # has nothing to do with the archive. Assert what we actually need.
           if ! security find-identity -v -p codesigning "$KEYCHAIN" \
                | grep -q "Developer ID Application: .*($TEAM_ID)"; then
-            echo "::error::the .p12 imported, but holds no 'Developer ID Application'"
-            echo "identity for team $TEAM_ID. Check which certificate was exported —"
-            echo "an Apple Development certificate cannot sign a Developer ID release."
+            echo "::error::no 'Developer ID Application' identity for team $TEAM_ID in keychain."
             exit 1
           fi
-
-      # Same throwaway keychain as above — this step runs after it on purpose,
-      # since that step is what creates $KEYCHAIN (and $KEYCHAIN_PASSWORD).
-      #
-      # This is the actual fix for four releases failing in a row with "Your
-      # account has reached the maximum number of certificates": xcodebuild
-      # archive always wants a Development-category identity regardless of
-      # CODE_SIGN_STYLE — Developer ID only gets used later, at -exportArchive,
-      # which is an Xcode constraint rather than a choice made here. (Manual
-      # signing style and pinning CODE_SIGN_IDENTITY to Developer ID
-      # Application under Automatic were both tried and rejected by Xcode
-      # outright — see the CODE_SIGN_STYLE comment in apps/project.yml.) Every
-      # past CI run left -allowProvisioningUpdates to mint a fresh Apple
-      # Development certificate for the archive, and an ephemeral runner can
-      # never reuse one across runs, so each run burned one of Apple's tiny
-      # per-account slots for that certificate type until none were left.
-      # Importing one persisted identity here means the archive step only ever
-      # needs to refresh its provisioning *profile* via the ASC key — which an
-      # API key CAN do for an ordinary Development profile, unlike a Developer
-      # ID one — and profile refreshes are not quota-limited.
-      - name: Import the Apple Development certificate
-        env:
-          CERT_P12: ${{ secrets.APPLE_DEV_CERT_P12 }}
-          CERT_PASSWORD: ${{ secrets.APPLE_DEV_CERT_PASSWORD }}
-          TEAM_ID: "4A27X5PJP3"
-        run: |
-          set -euo pipefail
-          [ -n "$CERT_P12" ] || { echo "::error::APPLE_DEV_CERT_P12 is not set"; exit 1; }
-          [ -n "${KEYCHAIN:-}" ] || { echo "::error::\$KEYCHAIN is unset — did the Developer ID import step run first?"; exit 1; }
-
-          if ! printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/appledev.p12" 2>/dev/null; then
-            echo "::error::APPLE_DEV_CERT_P12 is not valid base64."
-            echo "Re-set it with:  base64 < AppleDevelopment.p12 | gh secret set APPLE_DEV_CERT_P12"
-            exit 1
-          fi
-
-          # Same three indistinguishable failure modes as the Developer ID
-          # import above, and the same reasoning for checking them explicitly
-          # rather than trusting security import's one error message for all
-          # three.
-          macalg=$(/usr/bin/openssl asn1parse -inform der -in "$RUNNER_TEMP/appledev.p12" 2>/dev/null \
-                   | awk '/OBJECT/ && /:sha/ {print $NF}' | tail -1 || true)
-          if [ -z "$macalg" ]; then
-            echo "::error::APPLE_DEV_CERT_P12 did not decode to a PKCS#12 file"
-            echo "($(wc -c < "$RUNNER_TEMP/appledev.p12" | tr -d ' ') bytes, no MAC found)."
-            echo "Re-set it with:  base64 < AppleDevelopment.p12 | gh secret set APPLE_DEV_CERT_P12"
-            exit 1
-          fi
-          if [ "$macalg" != ":sha1" ] && [ "$macalg" != "sha1" ]; then
-            echo "::error::this .p12 uses a $macalg MAC. macOS can only import SHA-1 PKCS#12."
-            echo "It was almost certainly written by OpenSSL 3 rather than exported from"
-            echo "Keychain Access. Either re-export from Keychain Access, or convert it:"
-            echo "  openssl pkcs12 -legacy -export -in modern.p12 -out legacy.p12 ..."
-            exit 1
-          fi
-
-          import_p12() {
-            security import "$RUNNER_TEMP/appledev.p12" -k "$KEYCHAIN" -P "$1" \
-              -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productsign \
-              >/dev/null 2>&1
-          }
-
-          if import_p12 "$CERT_PASSWORD"; then
-            echo "  certificate imported"
-          else
-            TRIMMED=$(printf '%s' "$CERT_PASSWORD" | tr -d '\r\n')
-            if [ "$TRIMMED" != "$CERT_PASSWORD" ] && import_p12 "$TRIMMED"; then
-              echo "::warning::APPLE_DEV_CERT_PASSWORD has a trailing newline. It worked"
-              echo "once trimmed, but re-set it to be rid of this: gh secret set APPLE_DEV_CERT_PASSWORD"
-            else
-              echo "::error::the .p12 is well-formed and SHA-1 MACed, so APPLE_DEV_CERT_PASSWORD"
-              echo "does not match the password the .p12 was exported with. This is the export"
-              echo "password chosen in Keychain Access, not a login password and not the"
-              echo "certificate's name."
-              exit 1
-            fi
-          fi
-          rm -f "$RUNNER_TEMP/appledev.p12"
-
-          # Re-run rather than reuse the first call's effect: the partition
-          # list applies to whichever private keys are in the keychain at the
-          # moment it runs, and this identity's key was not there yet then.
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
-
-          security find-identity -v -p codesigning "$KEYCHAIN"
 
           if ! security find-identity -v -p codesigning "$KEYCHAIN" \
                | grep -q "Apple Development:"; then
-            echo "::error::the .p12 imported, but holds no 'Apple Development' identity"
-            echo "at all. A Developer ID Application certificate cannot stand in for this"
-            echo "one — xcodebuild archive always wants a Development-category identity,"
-            echo "regardless of CODE_SIGN_STYLE."
+            echo "::error::no 'Apple Development' identity in keychain."
             exit 1
           fi
 
-          # Not the CN: on an Apple ID that belongs to more than one team, an
-          # "Apple Development" certificate's human-readable name can carry an
-          # unrelated team's ID (observed: an individual team's ID in the CN
-          # on a cert issued for, and fully usable under, this organization
-          # team). OU is the field codesign and Xcode's provisioning matching
-          # actually key off, so that is what has to match $TEAM_ID.
           DEV_SUBJECT=$(security find-certificate -c "Apple Development" -p "$KEYCHAIN" 2>/dev/null \
                         | openssl x509 -noout -subject 2>/dev/null || true)
           if ! printf '%s' "$DEV_SUBJECT" | grep -qE "OU[[:space:]]*=[[:space:]]*${TEAM_ID}(,|$)"; then
-            echo "::error::the .p12 imported an 'Apple Development' identity, but its OU"
-            echo "does not match team $TEAM_ID ($DEV_SUBJECT). OU is the field codesign"
-            echo "and Xcode's provisioning matching actually use — the CN's parenthetical"
-            echo "team name is cosmetic and can be wrong on a multi-team Apple ID."
+            echo "::error::Apple Development identity OU does not match team $TEAM_ID ($DEV_SUBJECT)."
             exit 1
           fi
 
@@ -536,8 +410,17 @@ jobs:
           set -euo pipefail
           sign_update=$(find ~/Library/Developer/Xcode/DerivedData/iSCSIInitiator-* \
             -path '*/artifacts/sparkle/Sparkle/bin/sign_update' -type f 2>/dev/null | head -1)
-          if [ -z "$sign_update" ]; then
-            echo "::error::sign_update not found in DerivedData. Package resolution should have fetched it."
+          if [ ! -f "$sign_update" ] || [ -L "$sign_update" ]; then
+            echo "::error::sign_update not found or is a symlink in DerivedData."
+            exit 1
+          fi
+          SIGN_UPDATE_SHA256="43c249771bafc3aa581228abae00731a012d324691b8292860896635050be76b"
+          if ! echo "$SIGN_UPDATE_SHA256  $sign_update" | shasum -a 256 -c - >/dev/null; then
+            echo "::error::sign_update SHA-256 does not match pinned Sparkle 2.10.1 binary."
+            exit 1
+          fi
+          if ! codesign --verify --strict "$sign_update" >/dev/null 2>&1; then
+            echo "::error::sign_update failed codesign verification: $sign_update"
             exit 1
           fi
           probe="$RUNNER_TEMP/sparkle-probe.bin"
@@ -554,49 +437,113 @@ jobs:
           fi
           rm -f "$probe"
 
-      # The one step that does anything. Everything above is environment.
-      - name: Build, notarize, publish
+      # Builds, signs, notarizes, staples, and signs for Sparkle — with
+      # contents: read only. Publishing and updating appcast.xml happen in a
+      # separate publish job that holds no Apple/Sparkle signing secrets.
+      - name: Build, notarize, sign
         env:
           ASC_KEY_PATH: ${{ runner.temp }}/asc.p8
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           SPARKLE_ED_KEY_FILE: ${{ runner.temp }}/sparkle_ed_key
-          GH_TOKEN: ${{ github.token }}
-          # Through the environment rather than interpolated into the script, so
-          # nothing from the event can ever be read as shell.
-          EVENT_NAME: ${{ github.event_name }}
-          WANT_PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ] || [ "$WANT_PUBLISH" = "true" ]; then
-            scripts/release.sh --publish
-          else
-            echo "dry run: building and notarizing, publishing nothing"
-            scripts/release.sh
+          scripts/release.sh
+
+      # The metadata goes with the DMG: consumed by the publish job below (and
+      # kept for manual recovery per docs/releasing.md).
+      - name: Keep the DMG even when something later failed
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dmg
+          path: |
+            build/*.dmg
+            build/release-metadata.json
+            build/release-metadata.env
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Shred the credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/asc.p8" "$RUNNER_TEMP/sparkle_ed_key" "$RUNNER_TEMP/cert.p12" \
+            "$RUNNER_TEMP/appledev.p12"
+          security delete-keychain "${KEYCHAIN:-$RUNNER_TEMP/release.keychain-db}" 2>/dev/null || true
+
+  # Separated from the signing job so build tools never hold contents: write and
+  # publishing never touches signing keys. Checks out origin/main cleanly and
+  # consumes only the verified DMG + release-metadata.json artifact.
+  publish:
+    name: Publish release and update appcast
+    needs: release
+    if: github.event_name == 'push' || inputs.publish
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dmg
+          path: build
+
+      - name: Publish GitHub Release and update appcast
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          eval "$(python3 - build/release-metadata.json <<'PY'
+import json, shlex, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    meta = json.load(f)
+for k in ("VERSION", "BUILD_NUMBER", "ED_SIGNATURE", "ED_LENGTH",
+          "ASSET_URL", "MIN_SYSTEM", "DMG_NAME", "TARGET_SHA"):
+    v = meta.get(k)
+    if not isinstance(v, str) or not v:
+        raise SystemExit(f"missing metadata key: {k}")
+    print(f"{k}={shlex.quote(v)}")
+PY
+)"
+          DMG="build/${DMG_NAME}"
+          [ -f "$DMG" ] && [ ! -L "$DMG" ] || { echo "::error::DMG missing: $DMG"; exit 1; }
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match metadata VERSION $VERSION"
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$TARGET_SHA" origin/main; then
+            echo "::error::$TARGET_SHA is not an ancestor of origin/main"
+            exit 1
           fi
 
-      # Separate from the build so a failure here is unambiguous: the release is
-      # already published and verified at this point, and only the feed is
-      # missing. Re-running just this part by hand is safe.
-      - name: Commit the appcast to main
-        if: github.event_name == 'push' || inputs.publish
-        run: |
-          set -euo pipefail
-          . build/release-metadata.env
+          if [ -f "docs/release-notes/$VERSION.md" ]; then
+            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$TARGET_SHA" \
+              --title "$VERSION" --notes-file "docs/release-notes/$VERSION.md" "$DMG"
+          else
+            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$TARGET_SHA" \
+              --title "$VERSION" --generate-notes "$DMG"
+          fi
 
-          # This runs from a detached checkout of the tag, with appcast.xml (and
-          # possibly Package.resolved) modified by the build. -f discards all of
-          # that: build/ is gitignored, so the metadata sourced above survives.
-          #
-          # The feed is re-applied to main rather than committed from the tag's
-          # tree, because SUFeedURL points at main and main may have moved since
-          # the tag was cut. Copying the tag's appcast over would silently revert
-          # anything that landed in between.
-          #
-          # And re-applied again if main moves between the fetch and the push,
-          # up to three times. Rebasing the commit would do the same job but can
-          # stop on a conflict in appcast.xml; re-deriving the entry from the
-          # metadata onto the new main cannot, and it is the same entry.
+          served=""
+          for attempt in 1 2 3 4 5; do
+            served=$(curl -sIL --proto '=https' --proto-redir '=https' --tlsv1.2 "$ASSET_URL" \
+              | awk 'tolower($1)=="content-length:" {gsub(/\r/,""); v=$2} END{print v}')
+            [ "$served" = "$ED_LENGTH" ] && break
+            sleep 5
+          done
+          if [ "$served" != "$ED_LENGTH" ]; then
+            echo "::error::$ASSET_URL serves ${served:-nothing} bytes, expected $ED_LENGTH"
+            exit 1
+          fi
+
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3; do
@@ -612,7 +559,7 @@ jobs:
               echo "appcast already carries this release; nothing to commit"
               break
             fi
-            git add appcast.xml
+            git add -- appcast.xml
             git commit -m "Release $VERSION" -m "$ASSET_URL" \
               -m "Published by .github/workflows/release.yml."
             if git push origin HEAD:main; then
@@ -620,68 +567,29 @@ jobs:
             fi
             if [ "$attempt" -eq 3 ]; then
               echo "::error::main kept moving; the appcast push was rejected three times."
-              echo "The release is published and the feed is not. Finish by hand with the"
-              echo "release-metadata.env in this run's artifact (docs/releasing.md)."
               exit 1
             fi
             echo "push rejected (attempt $attempt of 3); re-applying the entry to the new main"
             sleep $((attempt * 5))
           done
-          echo "APPCAST_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          APPCAST_SHA=$(git rev-parse HEAD)
 
-      # The feed is the contract with every installed copy of the app: it
-      # promises that a specific number of bytes, with a specific signature,
-      # is at a specific URL. Check the promise against reality.
-      #
-      # Read at the commit SHA, not at .../main/appcast.xml. Both are served by
-      # the same CDN, but a branch path has a cached entry to invalidate and a
-      # commit path does not — so the branch URL can serve the previous release
-      # for minutes after the push, and a check against it fails a release that
-      # is in fact perfectly good. The branch URL catches up on its own; what
-      # actually needs verifying is that the content committed is correct.
-      - name: The feed promises a file that exists
-        if: github.event_name == 'push' || inputs.publish
-        run: |
-          set -euo pipefail
-          . build/release-metadata.env
           raw="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${APPCAST_SHA}/appcast.xml"
           echo "reading $raw"
-
           url=""
           for attempt in 1 2 3 4 5 6; do
-            url=$(curl -fsSL "$raw" | scripts/appcast-newest-url.py -) && break
+            url=$(curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 "$raw" \
+              | scripts/appcast-newest-url.py -) && break
             echo "  not readable yet (attempt $attempt)"; sleep 10
           done
-
           if [ "$url" != "$ASSET_URL" ]; then
             echo "::error::the feed's newest enclosure is '${url:-nothing}', expected $ASSET_URL"
             exit 1
           fi
-          # tolower, not IGNORECASE: that is gawk's, and macOS awk ignores it.
-          served=$(curl -sIL "$url" | awk 'tolower($1)=="content-length:" {gsub(/\r/,""); v=$2} END{print v}')
+          served=$(curl -sIL --proto '=https' --proto-redir '=https' --tlsv1.2 "$url" \
+            | awk 'tolower($1)=="content-length:" {gsub(/\r/,""); v=$2} END{print v}')
           if [ "$served" != "$ED_LENGTH" ]; then
             echo "::error::$url serves ${served:-nothing} bytes, the feed claims $ED_LENGTH"
             exit 1
           fi
           echo "ok: users will get $served bytes from $url"
-
-      # The metadata goes with it: after a failure past publishing, it is what
-      # finishes the feed by hand without a rebuild (docs/releasing.md, "When
-      # it goes wrong"), and the runner it was written on is gone.
-      - name: Keep the DMG even when something later failed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dmg
-          path: |
-            build/*.dmg
-            build/release-metadata.env
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Shred the credentials
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/asc.p8" "$RUNNER_TEMP/sparkle_ed_key" "$RUNNER_TEMP/cert.p12" \
-            "$RUNNER_TEMP/appledev.p12"
-          security delete-keychain "${KEYCHAIN:-$RUNNER_TEMP/release.keychain-db}" 2>/dev/null || true

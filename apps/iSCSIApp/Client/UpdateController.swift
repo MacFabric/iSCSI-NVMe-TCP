@@ -130,12 +130,18 @@ final class UpdateController: NSObject, ObservableObject {
         return .terminateLater
     }
 
-    /// A quit sent by loginwindow carries why: logout, restart or shutdown.
+    /// A quit sent by loginwindow for machine-wide shutdown or restart.
+    /// Deliberately excludes `kAELogOut`: under Fast User Switching, one user
+    /// logging out leaves other accounts' FSKit volumes mounted, so Sparkle
+    /// must not replace the app bundle under them.
     private static var isSystemQuit: Bool {
         guard let event = NSAppleEventManager.shared().currentAppleEvent,
               event.eventClass == AEEventClass(kCoreEventClass),
-              event.eventID == AEEventID(kAEQuitApplication) else { return false }
-        return event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+              event.eventID == AEEventID(kAEQuitApplication),
+              let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        else { return false }
+        let code = reason.enumCodeValue
+        return code == OSType(kAEShutDown) || code == OSType(kAERestart)
     }
 
     /// Called after a detach, in case an update has been waiting for one.

@@ -237,8 +237,9 @@ public struct LUNInfo: Codable, Sendable, Equatable {
     public var blockCount: UInt64?
 
     public var byteCount: UInt64? {
-        guard let blockSize, let blockCount else { return nil }
-        return UInt64(blockSize) * blockCount
+        guard let blockSize, blockSize > 0, let blockCount else { return nil }
+        let (product, overflow) = UInt64(blockSize).multipliedReportingOverflow(by: blockCount)
+        return overflow ? nil : product
     }
 
     public init(lun: UInt64, blockSize: Int? = nil, blockCount: UInt64? = nil) {
@@ -277,8 +278,9 @@ public struct SessionInfo: Codable, Sendable, Equatable, Identifiable {
     public var interfaceFallbackFrom: String?
 
     public var byteCount: UInt64? {
-        guard let blockSize, let blockCount else { return nil }
-        return UInt64(blockSize) * blockCount
+        guard let blockSize, blockSize > 0, let blockCount else { return nil }
+        let (product, overflow) = UInt64(blockSize).multipliedReportingOverflow(by: blockCount)
+        return overflow ? nil : product
     }
 
     /// Derived from the name, never stored.

@@ -16,6 +16,9 @@ import InitiatorShared
 import iSCSIKit
 
 public actor TargetStore {
+    /// Upper bound on saved targets per account to prevent unbounded growth of
+    /// root-owned `targets.json`.
+    public static let maxTargets = 256
     private let url: URL
     private var cache: [TargetRecord]?
     /// What the file was when `cache` was read or written. The file is not
@@ -44,8 +47,18 @@ public actor TargetStore {
     /// a `MountpointTag` (derived from those values) and so a mount point.
     /// When a twin exists the **existing** id wins, keeping the keychain item
     /// and mount point stable.
+    ///
+    /// When an existing record's `id` is updated to a different `(host, port,
+    /// targetIQN)`, `onPortalChange` is invoked with that `id` before the
+    /// update is persisted so callers can revoke stored CHAP secrets rather
+    /// than letting an edited record redirect saved credentials to another
+    /// endpoint.
     @discardableResult
-    public func save(_ record: TargetRecord) throws -> TargetRecord {
+    public func save(_ record: TargetRecord,
+                     onPortalChange: @Sendable (String) throws -> Void = { _ in }) throws -> TargetRecord {
+        guard Self.isValidRecord(record) else {
+            throw POSIXError(.EINVAL)
+        }
         var records = all()
         var incoming = record
 
@@ -56,12 +69,35 @@ public actor TargetStore {
             // wrong is repaired the next time it is written rather than kept.
             records.removeAll { $0.id != incoming.id && Self.isSameTarget($0, incoming) }
         } else if let index = records.firstIndex(where: { $0.id == record.id }) {
+            let existing = records[index]
+            let portalChanged = existing.host.caseInsensitiveCompare(incoming.host) != .orderedSame
+                || existing.port != incoming.port
+                || existing.targetIQN != incoming.targetIQN
+            if portalChanged {
+                try onPortalChange(existing.id)
+            }
             records[index] = incoming
         } else {
+            guard records.count < Self.maxTargets else {
+                throw POSIXError(.ENOSPC)
+            }
             records.append(incoming)
         }
         try persist(records)
         return incoming
+    }
+
+    private static func isValidRecord(_ record: TargetRecord) -> Bool {
+        guard KeychainStore.isValidTargetID(record.id),
+              !record.host.isEmpty, record.host.utf8.count <= 255,
+              record.port > 0,
+              !record.targetIQN.isEmpty, record.targetIQN.utf8.count <= 512,
+              record.displayName.utf8.count <= 256,
+              (record.chapUser?.utf8.count ?? 0) <= 256,
+              (record.mutualChapUser?.utf8.count ?? 0) <= 256,
+              (record.networkInterface?.utf8.count ?? 0) <= 64
+        else { return false }
+        return true
     }
 
     /// The configured target at this portal, if any. Login resolves

@@ -38,8 +38,10 @@ static double now_ms(void)
 
 int main(int argc, char ** argv)
 {
-    if (argc < 2) { fprintf(stderr, "usage: ukopen <IOServiceClassName>\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: ukopen <IOServiceClassName> [--probe-dext]\n"); return 2; }
     const char * cls = argv[1];
+    int probe_dext = (strcmp(cls, "iSCSIDext") == 0) ||
+                     (argc > 2 && strcmp(argv[2], "--probe-dext") == 0);
 
     /* Unbuffered: if the process is killed mid-hang, whatever it managed to
        print must already have escaped. */
@@ -60,21 +62,27 @@ int main(int argc, char ** argv)
     }
     if (svc == IO_OBJECT_NULL) {
         CFStringRef key = CFStringCreateWithCString(NULL, cls, kCFStringEncodingUTF8);
-        CFStringRef userClassKey = CFSTR("IOUserClass");
-        CFDictionaryRef inner = CFDictionaryCreate(NULL,
-                                                   (const void **)&userClassKey,
-                                                   (const void **)&key, 1,
-                                                   &kCFTypeDictionaryKeyCallBacks,
-                                                   &kCFTypeDictionaryValueCallBacks);
-        CFStringRef propKey = CFSTR("IOPropertyMatch");
-        CFDictionaryRef match = CFDictionaryCreate(NULL,
-                                                   (const void **)&propKey,
-                                                   (const void **)&inner, 1,
-                                                   &kCFTypeDictionaryKeyCallBacks,
-                                                   &kCFTypeDictionaryValueCallBacks);
-        svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
-        CFRelease(key);
-        CFRelease(inner);
+        if (key != NULL) {
+            CFStringRef userClassKey = CFSTR("IOUserClass");
+            CFDictionaryRef inner = CFDictionaryCreate(NULL,
+                                                       (const void **)&userClassKey,
+                                                       (const void **)&key, 1,
+                                                       &kCFTypeDictionaryKeyCallBacks,
+                                                       &kCFTypeDictionaryValueCallBacks);
+            if (inner != NULL) {
+                CFStringRef propKey = CFSTR("IOPropertyMatch");
+                CFDictionaryRef match = CFDictionaryCreate(NULL,
+                                                           (const void **)&propKey,
+                                                           (const void **)&inner, 1,
+                                                           &kCFTypeDictionaryKeyCallBacks,
+                                                           &kCFTypeDictionaryValueCallBacks);
+                if (match != NULL) {
+                    svc = IOServiceGetMatchingService(kIOMainPortDefault, match);
+                }
+                CFRelease(inner);
+            }
+            CFRelease(key);
+        }
     }
     double t1 = now_ms();
     if (svc == IO_OBJECT_NULL) {
@@ -104,7 +112,7 @@ int main(int argc, char ** argv)
      *
      * Whichever of these fails to return is the actual blocking point.
      */
-    if (kr == KERN_SUCCESS) {
+    if (kr == KERN_SUCCESS && probe_dext) {
         printf("%-18s mapping arena (memory type 2)...\n", cls);
         mach_vm_address_t addr = 0;
         mach_vm_size_t    size = 0;
@@ -138,6 +146,8 @@ int main(int argc, char ** argv)
             printf("%-18s   TRUNCATED-TRANSFERS=%llu\n",
                    cls, (unsigned long long)out[11]);
         }
+        IOServiceClose(conn);
+    } else if (kr == KERN_SUCCESS) {
         IOServiceClose(conn);
     }
 

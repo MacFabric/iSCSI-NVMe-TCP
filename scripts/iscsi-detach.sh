@@ -13,6 +13,16 @@ PORTAL="${1:?usage: iscsi-detach.sh <portal> <target-iqn> [lun]}"
 TARGET="${2:?usage: iscsi-detach.sh <portal> <target-iqn> [lun]}"
 LUN="${3:-0}"
 
+case "$PORTAL" in
+    ''|*[[:space:][:cntrl:]]*) echo "invalid portal: '$PORTAL'" >&2; exit 2 ;;
+esac
+case "$TARGET" in
+    ''|*/*|*[[:space:][:cntrl:]]*) echo "invalid target IQN: '$TARGET'" >&2; exit 2 ;;
+esac
+case "$LUN" in
+    ''|*[!0-9]*) echo "invalid LUN (must be a non-negative integer): '$LUN'" >&2; exit 2 ;;
+esac
+
 # The same tag iscsi-attach.sh derives: an IPv6 portal ([fdbd::34]:3261) is
 # hashed without its brackets.
 case "$PORTAL" in
@@ -22,9 +32,24 @@ case "$PORTAL" in
 esac
 
 REAL_USER="${SUDO_USER:-$(whoami)}"
-REAL_HOME=$(eval echo "~$REAL_USER")
+if [[ ! "$REAL_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "invalid username: '$REAL_USER'" >&2
+    exit 1
+fi
+REAL_HOME=$(dscl . -read "/Users/$REAL_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+if [ -z "$REAL_HOME" ] && [ "$REAL_USER" = "root" ]; then
+    REAL_HOME="/var/root"
+fi
+if [ -z "$REAL_HOME" ] || [ ! -d "$REAL_HOME" ] || [ -L "$REAL_HOME" ]; then
+    echo "could not safely resolve home directory for $REAL_USER" >&2
+    exit 1
+fi
 TAG=$(printf '%s|%s|%s' "$TAG_PORTAL" "$TARGET" "$LUN" | shasum -a 256 | cut -c1-16)
 HIDDEN="$REAL_HOME/Library/Caches/me.herko.iSCSIInitiator/$TAG"
+if [ -L "$REAL_HOME/Library/Caches" ] || [ -L "$REAL_HOME/Library/Caches/me.herko.iSCSIInitiator" ] || [ -L "$HIDDEN" ]; then
+    echo "refusing symlink in mount path: $HIDDEN" >&2
+    exit 1
+fi
 
 IMG="$HIDDEN/lun0.img"
 

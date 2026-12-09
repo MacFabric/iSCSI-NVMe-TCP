@@ -226,15 +226,22 @@ final class Uninstaller: ObservableObject {
         var removed = false
         let (container, _) = FSKitEnablement.locateContainer()
         let plist = container.appendingPathComponent("enabledModules.plist")
-        if let data = try? Data(contentsOf: plist),
-           var list = try? PropertyListSerialization.propertyList(from: data, format: nil)
-            as? [String],
-           list.contains(FSKitEnablement.moduleBundleID) {
-            list.removeAll { $0 == FSKitEnablement.moduleBundleID }
-            let encoded = try PropertyListSerialization.data(
-                fromPropertyList: list, format: .binary, options: 0)
-            try encoded.write(to: plist, options: .atomic)
-            removed = true
+        var st = stat()
+        if lstat(plist.path, &st) == 0,
+           (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() {
+            let lockFD = open(plist.path, O_RDONLY | O_NOFOLLOW)
+            if lockFD >= 0 { _ = flock(lockFD, LOCK_EX) }
+            defer { if lockFD >= 0 { _ = flock(lockFD, LOCK_UN); close(lockFD) } }
+            if let data = try? Data(contentsOf: plist),
+               var list = try? PropertyListSerialization.propertyList(from: data, format: nil)
+                as? [String],
+               list.contains(FSKitEnablement.moduleBundleID) {
+                list.removeAll { $0 == FSKitEnablement.moduleBundleID }
+                let encoded = try PropertyListSerialization.data(
+                    fromPropertyList: list, format: .binary, options: 0)
+                try encoded.write(to: plist, options: .atomic)
+                removed = true
+            }
         }
 
         let appex = Bundle.main.bundleURL

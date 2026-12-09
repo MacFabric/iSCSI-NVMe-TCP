@@ -14,6 +14,18 @@ private struct SendableBox<T>: @unchecked Sendable {
 /// Bridges the @objc XPC protocol to the async `DaemonCore`. One instance per
 /// XPC connection. Runs on macOS where NSXPCConnection is available.
 public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Sendable {
+    /// Which subset of `ISCSIDaemonProtocol` a connection may invoke.
+    /// The sandboxed FSKit extension (`me.herko.iSCSIInitiator.fsext`) only
+    /// needs data-plane operations (`login`, `logout`, `capacity`,
+    /// `localCacheBytes`, `read`, `write`, `flush`, `daemonInfo`); restricting
+    /// it prevents a compromised extension from editing saved targets,
+    /// rotating/deleting CHAP secrets, probing arbitrary networks, or
+    /// restarting `fskitd`.
+    public enum ClientRole: Sendable, Equatable {
+        case full
+        case volumeDataPlane
+    }
+
     private let core: DaemonCore
 
     /// The account on the other end, from the connection and never the caller.
@@ -21,6 +33,13 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     private let adoption: LegacyConfigurationAdoption
     private let store: TargetStore
     private let serverStore: ServerStore
+    private let role: ClientRole
+
+    /// Maximum serialized DTO payload accepted from a client.
+    static let maxRecordPayloadBytes = 64 << 10
+    /// Serializes `refreshFSKitEnablement` so concurrent callers cannot race
+    /// the mount-table check against `killall fskitd`.
+    private static let restartLock = NSLock()
 
     /// This account's targets. Reading this, `servers` or `owner` runs any
     /// pending adoption first, so every path to configuration or a secret
@@ -62,12 +81,31 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
 
     public init(core: DaemonCore, account: UserConfiguration,
                 adoption: LegacyConfigurationAdoption, targets: TargetStore? = nil,
-                servers: ServerStore? = nil) {
+                servers: ServerStore? = nil, role: ClientRole = .full) {
         self.core = core
         self.account = account
         self.adoption = adoption
         self.store = targets ?? TargetStore(url: account.targetsURL)
         self.serverStore = servers ?? ServerStore(url: account.serversURL)
+        self.role = role
+    }
+
+    private func checkFullAccess(_ context: String) -> NSError? {
+        guard role == .full else {
+            return ISCSIError.nsError(from: POSIXError(.EACCES), context: context)
+        }
+        return nil
+    }
+
+    private static func validPort(_ port: NSNumber) -> UInt16? {
+        let value = port.int64Value
+        guard (1 ... Int64(UInt16.max)).contains(value) else { return nil }
+        return UInt16(value)
+    }
+
+    private static func validLUN(_ lun: NSNumber) -> UInt64? {
+        guard lun.int64Value >= 0 else { return nil }
+        return lun.uint64Value
     }
 
     /// Local cache size per owned handle, resolved once at login (like
@@ -153,22 +191,28 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
         host: String, port: NSNumber, targetIQN: String, lun: NSNumber,
         reply: @escaping (String?, Error?) -> Void
     ) {
+        guard let validPort = Self.validPort(port), let validLUN = Self.validLUN(lun) else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EINVAL),
+                                          context: "Connecting to \(targetIQN)"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             var presented: ISCSIError.LoginIdentity?
             do {
                 let (record, chap) = try await self.credentials(
-                    host: host, port: port.uint16Value,
-                    targetIQN: targetIQN, lun: lun.uint64Value)
+                    host: host, port: validPort,
+                    targetIQN: targetIQN, lun: validLUN)
                 presented = self.identity(targetIQN: targetIQN, chap: chap)
                 // The filesystem's session: it holds the unit for its life.
                 // `testConnection` below is a read-only probe and does not.
                 let handle = try await core.login(
-                    host: host, port: port.uint16Value,
-                    targetIQN: targetIQN, lun: lun.uint64Value, chap: chap,
+                    host: host, port: validPort,
+                    targetIQN: targetIQN, lun: validLUN, chap: chap,
                     flushPolicy: FlushPolicy(intervalSeconds: record.flushIntervalSeconds),
                     binding: record.interfaceBinding,
                     claimingUnit: true,
+                    owner: self.owner,
                     validateConfiguration: { [targets = self.targets] in try await targets.validate(record) }
                 )
                 guard self.claim(handle, budgets: SessionBudgets(
@@ -266,7 +310,8 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
 
     public func read(session: String, offset: NSNumber, length: NSNumber, reply: @escaping (Data?, Error?) -> Void) {
         if let denied = checkOwned(session) { reply(nil, denied); return }
-        guard (0 ... Self.maxReadLength).contains(length.int64Value) else {
+        guard offset.int64Value >= 0,
+              (0 ... Self.maxReadLength).contains(length.int64Value) else {
             reply(nil, ISCSIError.nsError(from: POSIXError(.EINVAL),
                                           context: "Reading \(length) bytes"))
             return
@@ -284,6 +329,10 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
 
     public func write(session: String, offset: NSNumber, data: Data, reply: @escaping (Error?) -> Void) {
         if let denied = checkOwned(session) { reply(denied); return }
+        guard offset.int64Value >= 0, Int64(data.count) <= Self.maxReadLength else {
+            reply(ISCSIError.nsError(from: POSIXError(.EINVAL), context: "Writing \(data.count) bytes"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do { try await core.write(session, offset: offset.uint64Value, data: data); box.value(nil) }
@@ -352,6 +401,12 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func refreshFSKitEnablement(reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Turning on the filesystem extension") {
+            reply(denied)
+            return
+        }
+        Self.restartLock.lock()
+        defer { Self.restartLock.unlock() }
         // Killing fskitd kills every FSKit extension instance on the Mac, in
         // every account, and their volumes go down mid-write
         // (docs/open-questions.md item 14: seen 2026-10-22 and again
@@ -362,7 +417,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
         let mounted = FSKitRestart.mountsItWouldDisconnect(Self.mountTable())
         guard mounted.isEmpty else {
             let refused = FSKitRestart.Refused(mounted: mounted)
-            DaemonLog.error("refreshFSKitEnablement refused: would disconnect "
+            DaemonLog.error("refreshFSKitEnablement (uid \(account.uid)) refused: would disconnect "
                             + refused.mounted.joined(separator: "; "))
             reply(ISCSIError.nsError(from: refused, context: "Turning on the filesystem extension"))
             return
@@ -371,7 +426,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
             let status = try Self.restartFSKit()
             // Exit 1 (nothing matched) is fine: fskitd is on-demand, and the
             // next mount starts a fresh one that reads the new file.
-            DaemonLog.lifecycle("refreshFSKitEnablement: killall fskitd exited \(status)")
+            DaemonLog.lifecycle("refreshFSKitEnablement (uid \(account.uid)): killall fskitd exited \(status)")
             reply(nil)
         } catch {
             DaemonLog.error("refreshFSKitEnablement failed: \(error)")
@@ -382,6 +437,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     // MARK: - Configured targets
 
     public func listTargets(reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Reading saved targets") { reply(nil, denied); return }
         let box = SendableBox(reply)
         Task {
             do { box.value(try JSONEncoder().encode(await targets.all()), nil) }
@@ -390,11 +446,21 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func saveTarget(_ record: Data, reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Saving the target") { reply(nil, denied); return }
+        guard record.count <= Self.maxRecordPayloadBytes else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EMSGSIZE), context: "Saving the target"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
-                let stored = try await targets.save(
-                    JSONDecoder().decode(TargetRecord.self, from: record))
+                let owner = self.owner
+                let decoded = try JSONDecoder().decode(TargetRecord.self, from: record)
+                let stored = try await targets.save(decoded) { changedID in
+                    // Repointing an existing target ID to another host/port/IQN
+                    // must not carry over stored CHAP credentials to the new endpoint.
+                    try KeychainStore.deleteAllSecrets(for: changedID, owner: owner)
+                }
                 await self.ensureServers(after: stored)
                 box.value(try JSONEncoder().encode(stored), nil)
             } catch {
@@ -418,6 +484,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func deleteTarget(id: String, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Deleting the target") { reply(denied); return }
         let box = SendableBox(reply)
         Task {
             do {
@@ -434,6 +501,11 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func deleteTargetIfUnchanged(_ data: Data, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Deleting the target") { reply(denied); return }
+        guard data.count <= Self.maxRecordPayloadBytes else {
+            reply(ISCSIError.nsError(from: POSIXError(.EMSGSIZE), context: "Deleting the target"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
@@ -451,7 +523,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
         // credentials that could be inherited by a later target using its ID.
         let targets = self.targets
         let owner = self.owner
-        try await core.withTargetRemoval(record: record) {
+        try await core.withTargetRemoval(record: record, owner: owner) {
             try await targets.delete(expected: record) {
                 try KeychainStore.deleteAllSecrets(for: record.id, owner: owner)
             }
@@ -461,11 +533,17 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     // MARK: - Credentials
 
     public func setCHAPSecret(targetID: String, secret: String, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Saving the CHAP secret") { reply(denied); return }
         reply(Self.storeSecret(secret, for: targetID, owner: owner, kind: .initiator,
                                context: "Saving the CHAP secret"))
     }
 
     public func deleteCHAPSecret(targetID: String, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Removing the CHAP secret") { reply(denied); return }
+        guard KeychainStore.isValidTargetID(targetID) else {
+            reply(ISCSIError.nsError(from: POSIXError(.EINVAL), context: "Removing the CHAP secret"))
+            return
+        }
         do {
             try KeychainStore.deleteCHAPSecret(for: targetID, owner: owner)
             reply(nil)
@@ -498,16 +576,23 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func hasCHAPSecret(targetID: String, reply: @escaping (Bool) -> Void) {
+        guard role == .full, KeychainStore.isValidTargetID(targetID) else { reply(false); return }
         reply(KeychainStore.chapSecret(for: targetID, owner: owner) != nil)
     }
 
     public func setMutualCHAPSecret(targetID: String, secret: String,
                                     reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Saving the mutual CHAP secret") { reply(denied); return }
         reply(Self.storeSecret(secret, for: targetID, owner: owner, kind: .mutual,
                                context: "Saving the mutual CHAP secret"))
     }
 
     public func deleteMutualCHAPSecret(targetID: String, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Removing the mutual CHAP secret") { reply(denied); return }
+        guard KeychainStore.isValidTargetID(targetID) else {
+            reply(ISCSIError.nsError(from: POSIXError(.EINVAL), context: "Removing the mutual CHAP secret"))
+            return
+        }
         do {
             try KeychainStore.deleteCHAPSecret(for: targetID, owner: owner, kind: .mutual)
             reply(nil)
@@ -517,6 +602,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func hasMutualCHAPSecret(targetID: String, reply: @escaping (Bool) -> Void) {
+        guard role == .full, KeychainStore.isValidTargetID(targetID) else { reply(false); return }
         reply(KeychainStore.chapSecret(for: targetID, owner: owner, kind: .mutual) != nil)
     }
 
@@ -526,6 +612,12 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
                                 chapSecret: String?, interfaceName: String?,
                                 interfaceFallback: Bool,
                                 reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Discovering targets at \(host)") { reply(nil, denied); return }
+        guard let validPort = Self.validPort(port) else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EINVAL),
+                                          context: "Discovering targets at \(host)"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
@@ -539,7 +631,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
                     return try CHAP.Credentials.validated(name: chapUser, secret: chapSecret)
                 }()
                 let found = try await core.discover(
-                    host: host, port: port.uint16Value, chap: chap,
+                    host: host, port: validPort, chap: chap,
                     binding: InterfaceBinding.named(interfaceName, fallback: interfaceFallback))
                 let info = found.map {
                     DiscoveredTargetInfo(targetIQN: $0.name, addresses: $0.addresses)
@@ -555,11 +647,17 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     public func discoverSubsystems(host: String, port: NSNumber, interfaceName: String?,
                                    interfaceFallback: Bool,
                                    reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Discovering NVMe subsystems at \(host)") { reply(nil, denied); return }
+        guard let validPort = Self.validPort(port) else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EINVAL),
+                                          context: "Discovering NVMe subsystems at \(host)"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
                 let found = try await core.discoverSubsystems(
-                    host: host, port: port.uint16Value,
+                    host: host, port: validPort,
                     binding: InterfaceBinding.named(interfaceName, fallback: interfaceFallback))
                 let info = found.map {
                     DiscoveredTargetInfo(targetIQN: $0.name, addresses: $0.addresses)
@@ -576,16 +674,22 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
                           chapUser: String?, chapSecret: String?,
                           interfaceName: String?, interfaceFallback: Bool,
                           reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Listing the units of \(targetIQN)") { reply(nil, denied); return }
+        guard let validPort = Self.validPort(port) else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EINVAL),
+                                          context: "Listing the units of \(targetIQN)"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             var presented: ISCSIError.LoginIdentity?
             do {
                 let chap = try await self.listingCredentials(
-                    host: host, port: port.uint16Value, targetIQN: targetIQN,
+                    host: host, port: validPort, targetIQN: targetIQN,
                     chapUser: chapUser, chapSecret: chapSecret)
                 presented = self.identity(targetIQN: targetIQN, chap: chap)
                 let units = try await core.listUnits(
-                    host: host, port: port.uint16Value, targetIQN: targetIQN, chap: chap,
+                    host: host, port: validPort, targetIQN: targetIQN, chap: chap,
                     binding: InterfaceBinding.named(interfaceName, fallback: interfaceFallback))
                 box.value(try JSONEncoder().encode(units), nil)
             } catch {
@@ -619,6 +723,12 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     public func testConnection(host: String, port: NSNumber, targetIQN: String,
                                lun: NSNumber,
                                reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Connecting to \(targetIQN)") { reply(nil, denied); return }
+        guard let validPort = Self.validPort(port), let validLUN = Self.validLUN(lun) else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EINVAL),
+                                          context: "Connecting to \(targetIQN)"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             var presented: ISCSIError.LoginIdentity?
@@ -628,21 +738,22 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
                 // any differently would validate something the user never runs —
                 // the interface pin included.
                 let (record, chap) = try await self.credentials(
-                    host: host, port: port.uint16Value,
-                    targetIQN: targetIQN, lun: lun.uint64Value)
+                    host: host, port: validPort,
+                    targetIQN: targetIQN, lun: validLUN)
                 presented = self.identity(targetIQN: targetIQN, chap: chap)
                 // No flush policy: a probe lives milliseconds and stays
                 // write-through rather than spinning up a flush timer.
                 let handle = try await core.login(
-                    host: host, port: port.uint16Value, targetIQN: targetIQN,
-                    lun: lun.uint64Value, chap: chap, binding: record.interfaceBinding,
+                    host: host, port: validPort, targetIQN: targetIQN,
+                    lun: validLUN, chap: chap, binding: record.interfaceBinding,
+                    owner: self.owner,
                     validateConfiguration: { [targets = self.targets] in try await targets.validate(record) })
                 // Always close, even when reading the capacity fails: a probe
                 // must not leave a session behind.
                 defer { Task { try? await self.core.logout(handle) } }
 
                 let (blockSize, blockCount) = try await core.capacity(handle)
-                let info = LUNInfo(lun: lun.uint64Value, blockSize: blockSize,
+                let info = LUNInfo(lun: validLUN, blockSize: blockSize,
                                    blockCount: blockCount)
                 box.value(try JSONEncoder().encode(info), nil)
             } catch {
@@ -654,6 +765,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func removeAllData(reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Removing saved data") { reply(denied); return }
         let box = SendableBox(reply)
         Task {
             // Secrets first: the lists of what to delete live in the files we
@@ -690,13 +802,16 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func otherAccountsWithData(reply: @escaping (NSNumber) -> Void) {
+        guard role == .full else { reply(0); return }
         reply(NSNumber(value: account.otherAccountsWithTargets()))
     }
 
     public func listSessionsDetailed(reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Listing sessions") { reply(nil, denied); return }
         let box = SendableBox(reply)
+        let uid = account.uid
         Task {
-            do { box.value(try JSONEncoder().encode(await core.sessionDetails()), nil) }
+            do { box.value(try JSONEncoder().encode(await core.sessionDetails(forOwner: uid)), nil) }
             catch { box.value(nil, ISCSIError.nsError(from: error, context: "Listing sessions")) }
         }
     }
@@ -704,6 +819,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     // MARK: - Servers
 
     public func listServers(reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Reading saved servers") { reply(nil, denied); return }
         let box = SendableBox(reply)
         Task {
             do {
@@ -719,6 +835,11 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func saveServer(_ data: Data, reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Saving the server") { reply(nil, denied); return }
+        guard data.count <= Self.maxRecordPayloadBytes else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EMSGSIZE), context: "Saving the server"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
@@ -791,6 +912,11 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func deleteServerIfUnchanged(_ data: Data, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Removing the server") { reply(denied); return }
+        guard data.count <= Self.maxRecordPayloadBytes else {
+            reply(ISCSIError.nsError(from: POSIXError(.EMSGSIZE), context: "Removing the server"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
@@ -853,8 +979,9 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
                                 uniquingKeysWith: { first, _ in first })
         let ordered = byUnit.sorted { ($0.key.name, $0.key.unit) < ($1.key.name, $1.key.unit) }
             .map(\.value)
+        let owner = self.owner
         let result = OSAllocatedUnfairLock<T?>(initialState: nil)
-        try await Self.reserving(ordered[...], in: core) {
+        try await Self.reserving(ordered[...], in: core, owner: owner) {
             let value = try await operation()
             result.withLock { $0 = value }
         }
@@ -879,15 +1006,21 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     private static func reserving(_ records: ArraySlice<TargetRecord>, in core: DaemonCore,
+                                  owner: uid_t,
                                   operation: @Sendable () async throws -> Void) async throws {
         guard let first = records.first else { return try await operation() }
-        try await core.withTargetRemoval(record: first) {
-            try await reserving(records.dropFirst(), in: core, operation: operation)
+        try await core.withTargetRemoval(record: first, owner: owner) {
+            try await reserving(records.dropFirst(), in: core, owner: owner, operation: operation)
         }
     }
 
     public func setServerCHAPSecret(serverID: String, secret: String,
                                     reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Saving the server's CHAP secret") { reply(denied); return }
+        guard KeychainStore.isValidTargetID(serverID) else {
+            reply(ISCSIError.nsError(from: POSIXError(.EINVAL), context: "Saving the server's CHAP secret"))
+            return
+        }
         let box = SendableBox(reply)
         let servers = self.servers
         let owner = self.owner
@@ -915,6 +1048,11 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func deleteServerCHAPSecret(serverID: String, reply: @escaping (Error?) -> Void) {
+        if let denied = checkFullAccess("Removing the server's CHAP secret") { reply(denied); return }
+        guard KeychainStore.isValidTargetID(serverID) else {
+            reply(ISCSIError.nsError(from: POSIXError(.EINVAL), context: "Removing the server's CHAP secret"))
+            return
+        }
         do {
             try KeychainStore.deleteServerSecret(for: serverID, owner: owner)
             reply(nil)
@@ -924,6 +1062,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func hasServerCHAPSecret(serverID: String, reply: @escaping (Bool) -> Void) {
+        guard role == .full, KeychainStore.isValidTargetID(serverID) else { reply(false); return }
         let found: Bool
         do {
             found = try KeychainStore.serverSecret(for: serverID, owner: owner) != nil
@@ -937,6 +1076,7 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
     }
 
     public func discoverServer(id: String, reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Discovering targets") { reply(nil, denied); return }
         let box = SendableBox(reply)
         Task {
             var context = "Discovering targets"
@@ -980,6 +1120,11 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
 
     public func saveTarget(_ record: Data, fromServer serverID: String,
                            reply: @escaping (Data?, Error?) -> Void) {
+        if let denied = checkFullAccess("Saving the target") { reply(nil, denied); return }
+        guard record.count <= Self.maxRecordPayloadBytes else {
+            reply(nil, ISCSIError.nsError(from: POSIXError(.EMSGSIZE), context: "Saving the target"))
+            return
+        }
         let box = SendableBox(reply)
         Task {
             do {
@@ -1023,7 +1168,9 @@ public final class ISCSIXPCService: NSObject, ISCSIDaemonProtocol, @unchecked Se
             incoming.chapUser = user
             inherited = secret
         }
-        let stored = try await targets.save(incoming)
+        let stored = try await targets.save(incoming) { changedID in
+            try KeychainStore.deleteAllSecrets(for: changedID, owner: owner)
+        }
         if let inherited {
             try Self.storeVerified(inherited, for: stored.id, owner: owner, kind: .initiator)
         }
@@ -1068,10 +1215,13 @@ public final class ISCSIListenerDelegate: NSObject, NSXPCListenerDelegate, @unch
             stores[account.uid] = made
             return made
         }
+        let peerID = ClientAuthorization.signingIdentifier(for: connection)
+        let role: ISCSIXPCService.ClientRole =
+            (peerID == "me.herko.iSCSIInitiator.fsext") ? .volumeDataPlane : .full
         let service = ISCSIXPCService(core: core,
                                       account: account,
                                       adoption: adoption,
-                                      targets: mine.targets, servers: mine.servers)
+                                      targets: mine.targets, servers: mine.servers, role: role)
         connection.exportedInterface = iface
         connection.exportedObject = service
         // A dead peer surfaces here as invalidation; release its sessions so a

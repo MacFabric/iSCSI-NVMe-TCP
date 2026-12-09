@@ -64,4 +64,26 @@ public enum ClientAuthorization {
         return true
         #endif
     }
+
+    /// Best-effort lookup of the connecting process's code-signing identifier
+    /// so the daemon can narrow the XPC surface for the sandboxed FSKit
+    /// extension (`me.herko.iSCSIInitiator.fsext`) to data-plane operations.
+    /// This does not replace `setCodeSigningRequirement` (which the kernel
+    /// enforces per message); it only restricts an already-verified extension
+    /// from reaching management/configuration/secret endpoints.
+    public static func signingIdentifier(for connection: NSXPCConnection) -> String? {
+        let pid = connection.processIdentifier
+        guard pid > 0 else { return nil }
+        let attrs: [CFString: Any] = [kSecGuestAttributePid: NSNumber(value: pid)]
+        var guest: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, [], &guest) == errSecSuccess,
+              let guest else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(guest, [], &staticCode) == errSecSuccess,
+              let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, [], &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return nil }
+        return dict[kSecCodeInfoIdentifier as String] as? String
+    }
 }

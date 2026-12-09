@@ -89,6 +89,27 @@ enum FSKitEnablement {
         let plist = container.appendingPathComponent("enabledModules.plist")
         report.path = plist.path
 
+        // Refuse symlinks or files not owned by the current user before touching
+        // Apple's FSKit enabledModules.plist.
+        var st = stat()
+        guard lstat(plist.path, &st) == 0 else {
+            if errno == ENOENT {
+                report.failure = String(localized: "no enabledModules.plist at that path — refusing to invent one, since writing a fresh file would drop Apple's own modules from the enabled set")
+            } else {
+                report.failure = String(localized: "read failed: errno \(errno) (\(String(cString: strerror(errno))))")
+            }
+            return report
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else {
+            report.failure = String(localized: "refusing to modify enabledModules.plist: not a regular file owned by this user")
+            return report
+        }
+
+        // Coordinate with concurrent readers/writers (e.g. Uninstaller) via flock.
+        let lockFD = open(plist.path, O_RDONLY | O_NOFOLLOW)
+        if lockFD >= 0 { _ = flock(lockFD, LOCK_EX) }
+        defer { if lockFD >= 0 { _ = flock(lockFD, LOCK_UN); close(lockFD) } }
+
         // Read.
         var identifiers: [String]
         do {
@@ -116,12 +137,9 @@ enum FSKitEnablement {
         identifiers.removeAll { $0 == moduleBundleID }
         identifiers.insert(moduleBundleID, at: 0)
 
-        // Write. Atomic first, because that is what shipping code should do —
-        // a truncated enabledModules.plist would disable every filesystem on the
-        // machine, including the ones the user's disks are mounted with. If the
-        // atomic replace is what TCC objects to (it creates a new inode in a
-        // directory we do not own), fall back to an in-place rewrite and say so,
-        // because that distinction decides how the shipping version is written.
+        // Atomic write only: falling back to an in-place overwrite risks
+        // truncating Apple's enabledModules.plist on crash or interruption,
+        // which would disable every FSKit filesystem for the user.
         do {
             let data = try PropertyListSerialization.data(
                 fromPropertyList: identifiers, format: .binary, options: 0)
@@ -129,14 +147,8 @@ enum FSKitEnablement {
                 try data.write(to: plist, options: .atomic)
                 report.writeMode = String(localized: "atomic replace")
             } catch {
-                let atomicFailure = describe(error)
-                do {
-                    try data.write(to: plist)
-                    report.writeMode = String(localized: "in-place (atomic replace failed: \(atomicFailure))")
-                } catch {
-                    report.failure = "atomic: \(atomicFailure) — in-place: \(describe(error))"
-                    return report
-                }
+                report.failure = String(localized: "atomic replace failed: \(describe(error))")
+                return report
             }
         } catch {
             report.failure = String(localized: "could not serialize: \(describe(error))")

@@ -91,6 +91,11 @@ public enum KeychainStore {
     /// The System keychain is served by the system `securityd`, unlocked at
     /// boot from `/var/db/SystemKey`, and needs no user session.
     public struct SystemKeychain: Backend {
+        /// Serializes delete-then-add rotations across concurrent XPC
+        /// connections so two writers for the same item cannot interleave into
+        /// `errSecDuplicateItem` or stale read-backs.
+        private static let lock = NSLock()
+
         public init() {}
 
         /// The query every operation starts from, exposed so its *shape* can be
@@ -124,6 +129,8 @@ public enum KeychainStore {
 
         public func store(account: String, service: String, label: String,
                           secret: Data) -> OSStatus {
+            Self.lock.lock()
+            defer { Self.lock.unlock() }
             guard let keychain = KeychainStore.systemKeychain() else { return errSecNotAvailable }
             let deleted = SecItemDelete(
                 Self.searchQuery(account: account, service: service, keychain: keychain) as CFDictionary)
@@ -147,6 +154,8 @@ public enum KeychainStore {
         }
 
         public func fetch(account: String, service: String) -> (status: OSStatus, secret: Data?) {
+            Self.lock.lock()
+            defer { Self.lock.unlock() }
             guard let keychain = KeychainStore.systemKeychain() else { return (errSecNotAvailable, nil) }
             var q = Self.searchQuery(account: account, service: service, keychain: keychain)
             q[kSecReturnData as String] = true
@@ -157,6 +166,8 @@ public enum KeychainStore {
         }
 
         public func remove(account: String, service: String) -> OSStatus {
+            Self.lock.lock()
+            defer { Self.lock.unlock() }
             guard let keychain = KeychainStore.systemKeychain() else { return errSecNotAvailable }
             return SecItemDelete(
                 Self.searchQuery(account: account, service: service, keychain: keychain) as CFDictionary)
@@ -187,12 +198,26 @@ public enum KeychainStore {
         }
     }
 
+    /// Validate a client-supplied target ID before using it as a Keychain
+    /// account key: reject empty/oversized IDs, control characters, and the
+    /// `"mutual:"` prefix that would collide with `Kind.mutual`'s namespace.
+    public static func isValidTargetID(_ targetID: String) -> Bool {
+        guard !targetID.isEmpty, targetID.utf8.count <= 128,
+              !targetID.hasPrefix("mutual:"),
+              !targetID.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
+        else { return false }
+        return true
+    }
+
     /// Throws with the status that refused the write. There is deliberately no
     /// non-throwing variant: a discarded `SecItemAdd` status makes a refused
     /// write indistinguishable from an accepted one, and the XPC setter used
     /// to report success off a read-back that found the *old* secret.
     public static func store(_ secret: String, for targetID: String, owner: uid_t,
                              kind: Kind = .initiator) throws {
+        guard isValidTargetID(targetID), secret.utf8.count <= 4096 else {
+            throw POSIXError(.EINVAL)
+        }
         try check(backend.store(account: kind.account(for: targetID),
                                 service: service(for: owner),
                                 label: label(for: kind),
@@ -285,6 +310,9 @@ public enum KeychainStore {
 
     public static func storeServerSecret(_ secret: String, for serverID: String,
                                          owner: uid_t) throws {
+        guard isValidTargetID(serverID), secret.utf8.count <= 4096 else {
+            throw POSIXError(.EINVAL)
+        }
         try check(backend.store(account: serverID,
                                 service: serverService(for: owner),
                                 label: "iSCSI discovery CHAP secret",

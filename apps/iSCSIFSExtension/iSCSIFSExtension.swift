@@ -106,10 +106,10 @@ final class ProtoItem: FSItem {
         let a = FSItem.Attributes()
         let want = request.wantedAttributes
         if want.contains(.type) { a.type = itemType }
-        if want.contains(.mode) { a.mode = itemType == .directory ? 0o755 : 0o644 }
+        if want.contains(.mode) { a.mode = itemType == .directory ? 0o700 : 0o600 }
         if want.contains(.linkCount) { a.linkCount = 1 }
-        if want.contains(.uid) { a.uid = 0 }
-        if want.contains(.gid) { a.gid = 0 }
+        if want.contains(.uid) { a.uid = getuid() }
+        if want.contains(.gid) { a.gid = getgid() }
         if want.contains(.flags) { a.flags = 0 }
         if want.contains(.size) { a.size = size }
         if want.contains(.allocSize) { a.allocSize = size }
@@ -211,8 +211,8 @@ final class ISCSIUnaryFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations
             watchForActivation()
             reply(volume, nil)
         } catch {
-            // The path distinguishes a sandbox EPERM from any other I/O error.
-            fsLog.error("loadResource failed for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            let label = (resource as? FSGenericURLResource).map { redact($0.url) } ?? "resource"
+            fsLog.error("loadResource failed for \(label, privacy: .public): \(error.localizedDescription, privacy: .public)")
             reply(nil, fs_errorForPOSIXError(EIO))
         }
     }
@@ -261,6 +261,11 @@ final class ProtoVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperat
 
     private static let asyncReadQueue = DispatchQueue(
         label: "me.herko.iSCSIInitiator.fsext.reads", qos: .userInitiated, attributes: .concurrent)
+    /// Bound concurrent asynchronous reads so a flood of parallel requests
+    /// cannot exhaust libdispatch worker threads or root daemon memory (S-14).
+    private static let asyncReadSlots = DispatchSemaphore(value: 32)
+    /// Per-read byte cap matching the daemon's XPC ceiling.
+    private static let maxAsyncReadBytes = 64 << 20
 
     init(store: LUNStore, asyncReads: Bool = false, cacheGrant: CacheGrant? = nil) {
         self.store = store
@@ -321,6 +326,7 @@ final class ProtoVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperat
     func deactivate(options: FSDeactivateOptions,
                     replyHandler reply: @escaping ((any Error)?) -> Void) {
         fsLog.log("deactivate — \(self.store.summary, privacy: .public)")
+        store.releaseLocalCache()
         reply(nil)
     }
 
@@ -358,6 +364,10 @@ final class ProtoVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperat
     func lookupItem(named name: FSFileName,
                     inDirectory directory: FSItem,
                     replyHandler reply: @escaping (FSItem?, FSFileName?, (any Error)?) -> Void) {
+        guard directory === root else {
+            reply(nil, nil, fs_errorForPOSIXError(ENOTDIR))
+            return
+        }
         guard name.string == kImageName else {
             reply(nil, nil, fs_errorForPOSIXError(ENOENT))
             return
@@ -457,22 +467,28 @@ final class ProtoVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperat
               length: Int,
               into buffer: FSMutableFileDataBuffer,
               replyHandler reply: @escaping (Int, (any Error)?) -> Void) {
-        let handedOver = DispatchTime.now().uptimeNanoseconds
-        guard asyncReads else {
-            Self.serve(store, offset, length, buffer, reply, handedOver: handedOver)
+        guard item === image else {
+            reply(0, fs_errorForPOSIXError(EISDIR))
             return
         }
-        // Return to FSKit at once and answer from a concurrent queue. FSKit
-        // waits for this method to return, not for the reply, before handing
-        // over the next read: blocking here kept reads strictly serial, and
-        // replying asynchronously took eight concurrent readers on lun0.img
-        // from 651 to 9,820 IOPS (docs/open-questions.md item 17). Relies on
-        // FSKit keeping `buffer` valid until `reply`, which Apple does not
-        // document; 1,139,667 async reads were checked byte for byte against
-        // reference copies with no mismatch.
+        guard offset >= 0, length >= 0 else {
+            reply(0, fs_errorForPOSIXError(EINVAL))
+            return
+        }
+        let clampedLength = min(length, Self.maxAsyncReadBytes)
+        let handedOver = DispatchTime.now().uptimeNanoseconds
+        guard asyncReads else {
+            Self.serve(store, offset, clampedLength, buffer, reply, handedOver: handedOver)
+            return
+        }
+        // Return to FSKit at once and answer from a concurrent queue, bounded
+        // by `asyncReadSlots` so parallel reads cannot exhaust worker threads
+        // or root daemon buffers.
+        Self.asyncReadSlots.wait()
         let work = AsyncRead(store: store, buffer: buffer, reply: reply)
         Self.asyncReadQueue.async {
-            Self.serve(work.store, offset, length, work.buffer, work.reply, handedOver: handedOver)
+            defer { Self.asyncReadSlots.signal() }
+            Self.serve(work.store, offset, clampedLength, work.buffer, work.reply, handedOver: handedOver)
         }
     }
 
@@ -483,9 +499,7 @@ final class ProtoVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperat
                               _ reply: @escaping (Int, (any Error)?) -> Void,
                               handedOver: UInt64) {
         let queued = DispatchTime.now().uptimeNanoseconds &- handedOver
-        // The kernel never sends a negative offset; if one came, `UInt64(_:)`
-        // would trap and take the extension down mid-mount.
-        guard offset >= 0 else { reply(0, POSIXError(.EINVAL)); return }
+        guard offset >= 0, length >= 0 else { reply(0, fs_errorForPOSIXError(EINVAL)); return }
         defer {
             store.noteServedRead(offset: UInt64(offset), length: length, queuedNanos: queued,
                                  totalNanos: DispatchTime.now().uptimeNanoseconds &- handedOver)
@@ -504,7 +518,8 @@ final class ProtoVolume: FSVolume, FSVolume.Operations, FSVolume.ReadWriteOperat
                to item: FSItem,
                at offset: off_t,
                replyHandler reply: @escaping (Int, (any Error)?) -> Void) {
-        guard offset >= 0 else { reply(0, POSIXError(.EINVAL)); return }
+        guard item === image else { reply(0, fs_errorForPOSIXError(EISDIR)); return }
+        guard offset >= 0 else { reply(0, fs_errorForPOSIXError(EINVAL)); return }
         do {
             reply(try store.write(contents, at: UInt64(offset)), nil)
         } catch {

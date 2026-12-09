@@ -19,11 +19,15 @@ this validates what it produced before it writes.
 import argparse
 import os
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from typing import Optional
+from urllib.parse import urlparse
 
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 ET.register_namespace("sparkle", SPARKLE_NS)
+MAX_APPCAST_BYTES = 1024 * 1024  # 1 MiB
 
 EMPTY_FEED = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
@@ -38,6 +42,27 @@ EMPTY_FEED = """<?xml version="1.0" encoding="utf-8"?>
 
 def sparkle(tag: str) -> str:
     return f"{{{SPARKLE_NS}}}{tag}"
+
+
+def _validate_https_url(url: str, flag: str) -> Optional[str]:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return f"{flag} must be an https:// URL, got {url!r}"
+    return None
+
+
+def _read_safe_xml(path: str) -> str:
+    size = os.path.getsize(path)
+    if size > MAX_APPCAST_BYTES:
+        raise ValueError(f"{path} exceeds {MAX_APPCAST_BYTES} bytes ({size})")
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read(MAX_APPCAST_BYTES + 1)
+    if len(text.encode("utf-8")) > MAX_APPCAST_BYTES:
+        raise ValueError(f"{path} exceeds {MAX_APPCAST_BYTES} bytes")
+    lower = text.lower()
+    if "<!doctype" in lower or "<!entity" in lower:
+        raise ValueError("refusing to parse an appcast containing a DOCTYPE or ENTITY")
+    return text
 
 
 def main() -> int:
@@ -65,29 +90,41 @@ def main() -> int:
         for required in ("signature", "length", "url"):
             if getattr(args, required) is None:
                 p.error(f"--{required} is required unless --check-only is given")
-
-    # Entity-expansion attacks live in a DOCTYPE, and a legitimate appcast has
-    # no reason to carry one. Refusing outright is cheaper and more certain than
-    # taking a dependency on defusedxml in a release script — and this file is
-    # ours, generated here and committed, so anyone who could poison it already
-    # has commit access.
-    if os.path.exists(args.appcast):
-        with open(args.appcast, "r", encoding="utf-8") as f:
-            if "<!DOCTYPE" in f.read(4096):
-                print("refusing to parse an appcast containing a DOCTYPE",
-                      file=sys.stderr)
+        err = _validate_https_url(args.url, "--url")
+        if err:
+            print(err, file=sys.stderr)
+            return 1
+        if args.notes_url:
+            err = _validate_https_url(args.notes_url, "--notes-url")
+            if err:
+                print(err, file=sys.stderr)
                 return 1
+        try:
+            length_int = int(args.length)
+            if length_int <= 0:
+                raise ValueError
+        except ValueError:
+            print(f"--length must be a positive integer, got {args.length!r}",
+                  file=sys.stderr)
+            return 1
 
-    if not os.path.exists(args.appcast):
+    # Entity-expansion attacks live in a DOCTYPE/ENTITY, and a legitimate appcast
+    # has no reason to carry one. Check the entire bounded document before parsing.
+    if os.path.exists(args.appcast):
+        try:
+            xml_text = _read_safe_xml(args.appcast)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        tree = ET.ElementTree(ET.fromstring(xml_text))
+    else:
         # Nothing to conflict with, and --check-only must not create the file:
         # it runs on a CI checkout that may be a dry run publishing nothing.
         if args.check_only:
             print(f"  no {args.appcast} yet; build {args.build} is free")
             return 0
-        with open(args.appcast, "w") as f:
-            f.write(EMPTY_FEED)
+        tree = ET.ElementTree(ET.fromstring(EMPTY_FEED))
 
-    tree = ET.parse(args.appcast)
     channel = tree.getroot().find("channel")
     if channel is None:
         print("appcast has no <channel>", file=sys.stderr)
@@ -172,24 +209,36 @@ def main() -> int:
         channel.append(existing)
 
     ET.indent(tree, space="  ")
-    tree.write(args.appcast, encoding="utf-8", xml_declaration=True)
 
-    # Read it back. A feed that does not parse stops updates for everyone
-    # already running the app, and does it silently.
-    check = ET.parse(args.appcast)
-    found = [
-        el for el in check.getroot().find("channel").findall("item")
-        if el.find(sparkle("version")).text == args.build
-    ]
-    if len(found) != 1:
-        print(f"appcast verification failed: {len(found)} items for build {args.build}",
-              file=sys.stderr)
-        return 1
-    enc = found[0].find("enclosure")
-    if enc is None or not enc.get(sparkle("edSignature")):
-        print("appcast verification failed: the new item has no signed enclosure",
-              file=sys.stderr)
-        return 1
+    # Write atomically and validate before replacing the live appcast so a
+    # partial or malformed write can never leave the feed broken.
+    target_path = os.path.abspath(args.appcast)
+    target_dir = os.path.dirname(target_path) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".appcast.", suffix=".tmp", dir=target_dir)
+    os.close(fd)
+    try:
+        tree.write(tmp_path, encoding="utf-8", xml_declaration=True)
+        check_text = _read_safe_xml(tmp_path)
+        check_root = ET.fromstring(check_text)
+        found = [
+            el for el in check_root.find("channel").findall("item")
+            if el.find(sparkle("version")) is not None and el.find(sparkle("version")).text == args.build
+        ]
+        if len(found) != 1:
+            print(f"appcast verification failed: {len(found)} items for build {args.build}",
+                  file=sys.stderr)
+            return 1
+        enc = found[0].find("enclosure")
+        if enc is None or not enc.get(sparkle("edSignature")):
+            print("appcast verification failed: the new item has no signed enclosure",
+                  file=sys.stderr)
+            return 1
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, target_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
     print(f"  appcast: {args.version} (build {args.build}) -> {args.url}")
     return 0

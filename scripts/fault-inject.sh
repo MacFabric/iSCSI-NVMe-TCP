@@ -42,12 +42,37 @@ require_root() {
     fi
 }
 
-# The address goes into a pf rule verbatim, so it must be an address and
-# nothing else (an IPv4 or IPv6 literal; no names, no spaces, no braces).
+# The address goes into a pf rule verbatim, so validate it strictly as an IPv4
+# or IPv6 literal (no names, spaces, braces, or malformed octets).
 valid_ip() {
-    case "$1" in
-        ''|*[!0-9A-Fa-f.:]*) echo "not an IP address: '$1'" >&2; exit 1 ;;
+    python3 - "$1" <<'PY' 2>/dev/null || { echo "not a valid IP address: '$1'" >&2; exit 1; }
+import ipaddress, sys
+ipaddress.ip_address(sys.argv[1])
+PY
+}
+
+valid_uint() {
+    local val="$1" label="$2" max="$3"
+    case "$val" in
+        ''|*[!0-9]*) echo "invalid $label (expected integer 1..$max): '$val'" >&2; exit 1 ;;
     esac
+    if [ "$val" -lt 1 ] || [ "$val" -gt "$max" ]; then
+        echo "$label out of range (1..$max): '$val'" >&2
+        exit 1
+    fi
+}
+
+parse_loss_ratio() {
+    python3 - "$1" <<'PY' || { echo "invalid loss percentage (expected 0..100): '$1'" >&2; exit 1; }
+import re, sys
+s = sys.argv[1]
+if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", s):
+    sys.exit(1)
+v = float(s)
+if not (0.0 <= v <= 100.0):
+    sys.exit(1)
+print(f"{v / 100.0:.4f}")
+PY
 }
 
 apply_pf() {
@@ -60,7 +85,8 @@ EOF
     out=$(pfctl -E 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }
     token=$(awk '/^Token/ {print $NF}' <<<"$out")
     if [ -n "$token" ]; then
-        echo "$token" >>"$TOKENS"
+        [ ! -L "$TOKENS" ] || { echo "refusing symlink $TOKENS" >&2; exit 1; }
+        ( umask 077 && echo "$token" >>"$TOKENS" )
     else
         printf 'warning: pfctl -E gave no token; clear cannot release it:\n%s\n' "$out" >&2
     fi
@@ -70,7 +96,7 @@ clear_all() {
     # Best effort: deleting a pipe that is not there is not worth an error.
     dnctl pipe delete $PIPE 2>/dev/null || true
     echo | pfctl -a "$ANCHOR" -f -
-    if [ -f "$TOKENS" ]; then
+    if [ -f "$TOKENS" ] && [ ! -L "$TOKENS" ]; then
         while read -r token; do
             [ -n "$token" ] || continue
             pfctl -X "$token" || true
@@ -86,6 +112,7 @@ case "$cmd" in
     latency)
         ip="${2:?usage: latency <ip> <ms>}"; ms="${3:?usage: latency <ip> <ms>}"
         valid_ip "$ip"
+        valid_uint "$ms" "latency ms" 60000
         dnctl pipe $PIPE config delay "$ms"
         apply_pf "$ip"
         echo "injecting ${ms}ms latency to $ip ports 3260 and 4420"
@@ -94,7 +121,7 @@ case "$cmd" in
         ip="${2:?usage: loss <ip> <percent>}"; pct="${3:?usage: loss <ip> <percent>}"
         valid_ip "$ip"
         # dnctl plr takes a fraction 0..1
-        plr=$(echo "scale=4; $pct/100" | bc)
+        plr=$(parse_loss_ratio "$pct")
         dnctl pipe $PIPE config plr "$plr"
         apply_pf "$ip"
         echo "injecting ${pct}% packet loss to $ip ports 3260 and 4420"
@@ -102,6 +129,7 @@ case "$cmd" in
     bw)
         ip="${2:?usage: bw <ip> <kbit/s>}"; kbit="${3:?usage: bw <ip> <kbit/s>}"
         valid_ip "$ip"
+        valid_uint "$kbit" "bandwidth kbit/s" 100000000
         dnctl pipe $PIPE config bw "${kbit}Kbit/s"
         apply_pf "$ip"
         echo "capping bandwidth to ${kbit}Kbit/s for $ip ports 3260 and 4420"

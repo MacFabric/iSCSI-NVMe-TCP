@@ -33,21 +33,33 @@ public struct BlockAligner: Sendable {
     }
 
     public func alignDown(_ v: UInt64) -> UInt64 { (v / blockSize) * blockSize }
-    public func alignUp(_ v: UInt64) -> UInt64 { ((v &+ blockSize &- 1) / blockSize) * blockSize }
+    public func alignUp(_ v: UInt64) -> UInt64 {
+        let remainder = v % blockSize
+        if remainder == 0 { return v }
+        let (rounded, overflow) = v.addingReportingOverflow(blockSize - remainder)
+        return overflow ? UInt64.max : rounded
+    }
 
     /// Plans access to `length` bytes at `offset`, clamped to capacity.
     /// Returns nil when the range starts at or beyond the end of the device, or
     /// is empty — callers should treat that as a short read of zero bytes.
     public func plan(offset: UInt64, length: Int) -> Plan? {
         guard offset < capacity, length > 0 else { return nil }
-        let count = min(UInt64(length), capacity - offset)
+        let start = alignDown(offset)
+        let skip = offset - start
+        guard skip <= UInt64(Int.max) else { return nil }
+        // Clamp count so the widened aligned span [start, end) also fits in `Int`.
+        let maxSpan = UInt64(Int.max)
+        let maxCountFromStart = maxSpan > skip ? maxSpan - skip : 0
+        let count = min(UInt64(length), capacity - offset, maxCountFromStart)
         guard count > 0 else { return nil }
 
-        let start = alignDown(offset)
-        let end = min(alignUp(offset &+ count), capacity)
+        let (rawEnd, endOverflow) = offset.addingReportingOverflow(count)
+        let end = min(endOverflow ? capacity : alignUp(rawEnd), capacity)
+        guard end >= start, end - start <= maxSpan else { return nil }
         return Plan(alignedOffset: start,
                     alignedLength: Int(end - start),
-                    skip: Int(offset - start),
+                    skip: Int(skip),
                     count: Int(count))
     }
 }

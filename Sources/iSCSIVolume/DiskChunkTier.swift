@@ -205,7 +205,9 @@ public final class DiskChunkTier: @unchecked Sendable {
     static func freeSpace(_ url: URL) -> Int64? {
         var st = statfs()
         guard statfs(url.path, &st) == 0 else { return nil }
-        return Int64(st.f_bavail) * Int64(st.f_bsize)
+        let (bytes, overflow) = UInt64(st.f_bavail).multipliedReportingOverflow(by: UInt64(st.f_bsize))
+        if overflow || bytes > UInt64(Int64.max) { return Int64.max }
+        return Int64(bytes)
     }
 
     // MARK: - Spill
@@ -230,6 +232,36 @@ public final class DiskChunkTier: @unchecked Sendable {
     }
 
     private func store(offset: UInt64, data: Data, ticket: UInt64) {
+        // Check whether growing into the next free slot requires a `statfs`
+        // call, and run it outside `lock` so `lookup`/`beginWrite`/`endWrite`
+        // never block on filesystem metadata I/O.
+        lock.lock()
+        guard tickets[offset] == ticket, statsStore.disabledReason == nil else {
+            lock.unlock()
+            return
+        }
+        let needsSpaceCheck: Int? = {
+            guard let next = freeSlots.last, next < growthLimit,
+                  next >= checkedSlots, freeSpaceCheck != nil else { return nil }
+            return next
+        }()
+        lock.unlock()
+
+        if let next = needsSpaceCheck {
+            let free = freeSpaceCheck?() ?? 0
+            let stretch = Int64(growthCheckSlots) * Int64(chunkBytes)
+            lock.lock()
+            if next >= checkedSlots && next < growthLimit {
+                if free - stretch >= Self.reserveBytes {
+                    checkedSlots = next + growthCheckSlots
+                } else {
+                    growthLimit = next
+                    fsLog.log("local cache stopped growing at \(next) slots: the disk is down to its reserve")
+                }
+            }
+            lock.unlock()
+        }
+
         lock.lock()
         guard tickets[offset] == ticket, statsStore.disabledReason == nil else {
             lock.unlock()
@@ -286,8 +318,9 @@ public final class DiskChunkTier: @unchecked Sendable {
     /// is sliced.
     func lookup(offset: UInt64, length: Int) -> Data? {
         guard length > 0 else { return nil }
+        let (end, endOverflow) = offset.addingReportingOverflow(UInt64(length))
+        guard !endOverflow else { return nil }
         let chunk = UInt64(chunkBytes)
-        let end = offset &+ UInt64(length)
         var wanted: [(offset: UInt64, slot: Slot)] = []
 
         lock.lock()
@@ -306,9 +339,12 @@ public final class DiskChunkTier: @unchecked Sendable {
                 return nil
             }
             wanted.append((co, slot))
-            co += chunk
+            let (next, overflow) = co.addingReportingOverflow(chunk)
+            if overflow { break }
+            co = next
         }
         lock.unlock()
+        guard !wanted.isEmpty else { return nil }
 
         // Each chunk is a read and a decryption of its own, so a request
         // that spans several does them at once: a megabyte is four chunks.
@@ -354,7 +390,8 @@ public final class DiskChunkTier: @unchecked Sendable {
                 return nil
             }
             let from = Int(max(offset, co) - co)
-            let to = Int(min(end, co &+ chunk) - co)
+            let (chunkEnd, chunkEndOverflow) = co.addingReportingOverflow(chunk)
+            let to = Int((chunkEndOverflow ? end : min(end, chunkEnd)) - co)
             out.append(plain[plain.startIndex + from ..< plain.startIndex + to])
         }
 
@@ -418,12 +455,15 @@ public final class DiskChunkTier: @unchecked Sendable {
     private func forEachChunk(offset: UInt64, length: Int, _ body: (UInt64) -> Void) {
         guard length > 0 else { return }
         let chunk = UInt64(chunkBytes)
-        let end = offset &+ UInt64(length)
+        let (rawEnd, endOverflow) = offset.addingReportingOverflow(UInt64(length))
+        let end = endOverflow ? UInt64.max : rawEnd
         lock.lock()
         var co = (offset / chunk) * chunk
         while co < end {
             body(co)
-            co += chunk
+            let (next, overflow) = co.addingReportingOverflow(chunk)
+            if overflow { break }
+            co = next
         }
         lock.unlock()
     }
@@ -483,6 +523,10 @@ public final class DiskChunkTier: @unchecked Sendable {
         lock.unlock()
         guard first else { return }
         file.discard()
+        // Re-discard on `spillQueue` after any in-flight `pwrite` finishes so
+        // an overlapping spill cannot re-extend the unlinked file.
+        let file = self.file
+        spillQueue.async { file.discard() }
         if failure {
             fsLog.error("local cache disabled: \(reason, privacy: .public); reads go to the network")
         }

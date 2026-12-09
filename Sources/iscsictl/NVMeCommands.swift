@@ -205,13 +205,20 @@ struct NVMeVerify: AsyncParsableCommand {
         let namespaces = try await controller.activeNamespaces()
         print("  namespaces: \(namespaces.map(String.init).joined(separator: ", "))")
 
+        guard blocks > 0 else { throw ValidationError("--blocks must be positive") }
         let device = NVMeBlockDevice(controller: controller, nsid: nsid, writeThrough: true)
         let (blockSize, blockCount) = try await device.readCapacity()
+        let capacityBytes = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
         print("  NSID \(nsid): \(blockCount) blocks × \(blockSize) bytes = "
-              + "\(blockCount * UInt64(blockSize) / 1_048_576) MiB")
+              + "\(capacityBytes / 1_048_576) MiB")
 
-        let byteCount = Int(blocks) * blockSize
-        let offset = lba * UInt64(blockSize)
+        let (byteCountU64, byteOverflow) = UInt64(blocks).multipliedReportingOverflow(by: UInt64(blockSize))
+        guard !byteOverflow, byteCountU64 <= UInt64(Int.max) else {
+            throw ValidationError("--blocks \(blocks) × \(blockSize) bytes overflows transfer size")
+        }
+        let byteCount = Int(byteCountU64)
+        let (offset, offOverflow) = lba.multipliedReportingOverflow(by: UInt64(blockSize))
+        guard !offOverflow else { throw ValidationError("--lba \(lba) × \(blockSize) bytes overflows 64 bits") }
         func readBlocks() async throws {
             let readback = try await device.read(offset: offset, length: byteCount)
             print("  READ: \(readback.count) bytes at LBA \(lba)\(verifyReadNote)")
@@ -299,6 +306,9 @@ struct NVMeReadBench: AsyncParsableCommand {
 
     func run() async throws {
         guard queueDepth >= 1 else { throw ValidationError("--queue-depth must be at least 1") }
+        guard chunk > 0, maxTransfer > 0, megabytes > 0, offsetMB >= 0 else {
+            throw ValidationError("--chunk, --max-transfer and --megabytes must be positive, and --offset-mb non-negative")
+        }
         let logger = options.makeLogger(output: .buffered(command: "read-bench"))
         defer { logger.flush() }
         if logger.level != nil {
@@ -310,18 +320,23 @@ struct NVMeReadBench: AsyncParsableCommand {
         try await controller.activate()
         let device = NVMeBlockDevice(controller: controller, nsid: nsid, maxTransferBytes: maxTransfer)
         let (blockSize, blockCount) = try await device.readCapacity()
-        let capacity = UInt64(blockSize) * blockCount
+        let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
         print("capacity \(capacity / 1_048_576) MiB, blockSize \(blockSize), "
               + "chunk \(chunk), maxTransfer \(maxTransfer), queueDepth \(queueDepth), "
               + "MDTS \(await controller.displayPairs["MDTS"] ?? "?")")
 
-        var offset = UInt64(offsetMB) * 1_048_576
-        offset -= offset % UInt64(blockSize)
+        let (rawOffset, offOverflow) = UInt64(offsetMB).multipliedReportingOverflow(by: 1_048_576)
+        guard !offOverflow else { throw ValidationError("--offset-mb overflows 64 bits") }
+        var offset = rawOffset - (rawOffset % UInt64(blockSize))
         var plan: [(offset: UInt64, length: Int)] = []
-        var remaining = megabytes * 1_048_576
+        let (totalBytes, remOverflow) = megabytes.multipliedReportingOverflow(by: 1_048_576)
+        guard !remOverflow else { throw ValidationError("--megabytes overflows") }
+        var remaining = totalBytes
         while remaining > 0, offset < capacity {
-            let n = min(chunk, remaining, Int(capacity - offset))
-            plan.append((offset, n - (n % blockSize)))
+            var n = min(chunk, remaining, Int(min(capacity - offset, UInt64(Int.max))))
+            n -= n % blockSize
+            guard n > 0 else { break }
+            plan.append((offset, n))
             offset += UInt64(n)
             remaining -= n
         }
@@ -405,22 +420,30 @@ struct NVMeWriteBench: AsyncParsableCommand {
 
     func run() async throws {
         guard queueDepth >= 1 else { throw ValidationError("--queue-depth must be at least 1") }
+        guard chunk > 0, maxTransfer > 0, megabytes > 0, offsetMB >= 0 else {
+            throw ValidationError("--chunk, --max-transfer and --megabytes must be positive, and --offset-mb non-negative")
+        }
         let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
         try await controller.activate()
         let device = NVMeBlockDevice(controller: controller, nsid: nsid,
                                      maxTransferBytes: maxTransfer, writeThrough: fua)
         let (blockSize, blockCount) = try await device.readCapacity()
-        let capacity = UInt64(blockSize) * blockCount
+        let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
         print("capacity \(capacity / 1_048_576) MiB, blockSize \(blockSize), "
               + "chunk \(chunk), maxTransfer \(maxTransfer), queueDepth \(queueDepth), fua \(fua)")
 
-        var offset = UInt64(offsetMB) * 1_048_576
-        offset -= offset % UInt64(blockSize)
+        let (rawOffset, offOverflow) = UInt64(offsetMB).multipliedReportingOverflow(by: 1_048_576)
+        guard !offOverflow else { throw ValidationError("--offset-mb overflows 64 bits") }
+        var offset = rawOffset - (rawOffset % UInt64(blockSize))
         var plan: [(offset: UInt64, length: Int)] = []
-        var remaining = megabytes * 1_048_576
+        let (totalBytes, remOverflow) = megabytes.multipliedReportingOverflow(by: 1_048_576)
+        guard !remOverflow else { throw ValidationError("--megabytes overflows") }
+        var remaining = totalBytes
         while remaining > 0, offset < capacity {
-            let n = min(chunk, remaining, Int(capacity - offset))
-            plan.append((offset, n - (n % blockSize)))
+            var n = min(chunk, remaining, Int(min(capacity - offset, UInt64(Int.max))))
+            n -= n % blockSize
+            guard n > 0 else { break }
+            plan.append((offset, n))
             offset += UInt64(n)
             remaining -= n
         }

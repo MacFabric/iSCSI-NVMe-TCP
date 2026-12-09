@@ -130,8 +130,9 @@ public final class BackingStore: LUNStore {
     deinit { close(fd) }
 
     public func read(into buffer: UnsafeMutableRawBufferPointer, at offset: UInt64, length: Int) throws -> Int {
-        guard offset < byteCount else { return 0 }
-        let clamped = min(Int(byteCount - offset), length)
+        guard length > 0, offset < byteCount else { return 0 }
+        let clamped = min(Int(min(byteCount - offset, UInt64(Int.max))), length, buffer.count)
+        guard clamped > 0 else { return 0 }
         lock.lock(); defer { lock.unlock() }
         let n = pread(fd, buffer.baseAddress, clamped, off_t(offset))
         guard n >= 0 else { throw POSIXError(.EIO) }
@@ -463,39 +464,67 @@ public final class DaemonStore: LUNStore {
         let xpc = NSXPCConnection(machServiceName: iscsiDaemonServiceName, options: .privileged)
         xpc.remoteObjectInterface = NSXPCInterface(with: ISCSIDaemonProtocol.self)
         xpc.resume()
+        var committed = false
+        defer { if !committed { xpc.invalidate() } }
 
-        let proxy = try Self.proxy(xpc)
-
-        var handle: String?
-        var loginError: Error?
+        let loginResult = OSAllocatedUnfairLock<(handle: String?, error: Error?)>(initialState: (nil, nil))
+        let loginLost = OSAllocatedUnfairLock(initialState: false)
         try Self.blocking { done in
+            let finish = CallOnce<Void> { _ in done() }
+            guard let proxy = try? Self.proxy(xpc, onError: { error in
+                loginLost.withLock { $0 = true }
+                loginResult.withLock { if $0.error == nil { $0.error = error } }
+                finish(())
+            }) else {
+                loginResult.withLock { $0.error = POSIXError(.ENOTCONN) }
+                finish(())
+                return
+            }
             proxy.login(host: host, port: NSNumber(value: port), targetIQN: target,
                         lun: NSNumber(value: lun)) { h, e in
-                handle = h; loginError = e; done()
+                loginResult.withLock { $0 = (h, e) }
+                finish(())
             }
         }
+        let (handle, loginError) = loginResult.withLock { $0 }
         if let loginError { throw loginError }
-        guard let handle else { throw POSIXError(.EIO) }
+        guard !loginLost.withLock({ $0 }), let handle else { throw POSIXError(.EIO) }
 
-        var blockSize: NSNumber = 0
-        var blockCount: NSNumber = 0
-        var capError: Error?
+        let capResult = OSAllocatedUnfairLock<(bs: UInt64, bc: UInt64, error: Error?)>(initialState: (0, 0, nil))
+        let capLost = OSAllocatedUnfairLock(initialState: false)
         try Self.blocking { done in
+            let finish = CallOnce<Void> { _ in done() }
+            guard let proxy = try? Self.proxy(xpc, onError: { error in
+                capLost.withLock { $0 = true }
+                capResult.withLock { if $0.error == nil { $0.error = error } }
+                finish(())
+            }) else {
+                capResult.withLock { $0.error = POSIXError(.ENOTCONN) }
+                finish(())
+                return
+            }
             proxy.capacity(session: handle) { bs, bc, e in
-                blockSize = bs; blockCount = bc; capError = e; done()
+                capResult.withLock {
+                    let bsVal = bs.int64Value >= 0 ? bs.uint64Value : 0
+                    let bcVal = bc.int64Value >= 0 ? bc.uint64Value : 0
+                    $0 = (bsVal, bcVal, e)
+                }
+                finish(())
             }
         }
+        let (bs, count, capError) = capResult.withLock { $0 }
         if let capError { throw capError }
-        // Check before multiplying: `*` traps on overflow, and a trap
-        // mid-`mount` wedges the mount rather than failing it. The daemon
-        // validates geometry at the parse site; this stays because the trap
-        // is one line from values arriving over XPC.
-        let bs = blockSize.uint64Value
-        let count = blockCount.uint64Value
-        guard bs > 0, count > 0 else { throw POSIXError(.EIO) }
+        guard !capLost.withLock({ $0 }) else { throw POSIXError(.EIO) }
+        // Validate geometry before any `Int` conversion or allocation:
+        // blockSize must be a power of two in 512 B .. 1 MiB, and byteCount
+        // must fit in signed 64-bit `off_t` / `Int64`.
+        guard bs >= 512, bs <= (1 << 20), bs.nonzeroBitCount == 1, count > 0 else {
+            throw POSIXError(.EIO)
+        }
         let (product, overflowed) = bs.multipliedReportingOverflow(by: count)
-        guard !overflowed, product > 0 else { throw POSIXError(.EIO) }
+        guard !overflowed, product > 0, product <= UInt64(Int64.max) else { throw POSIXError(.EIO) }
 
+        let proxy = try Self.proxy(xpc)
         // Local disk cache: best effort. Anything short of a usable tier
         // mounts without one and says why. Asked only of a daemon that has the
         // method: one that lacks it drops this connection, and with it the
@@ -521,6 +550,7 @@ public final class DaemonStore: LUNStore {
                 fsLog.log("local cache off: \(why.description, privacy: .public)")
             }
         }
+        committed = true
         self.init(connection: xpc, injectedDaemon: nil, session: handle,
                   blockSize: bs, byteCount: product,
                   budgetBytes: Self.readaheadBytes, pinned: false,
@@ -623,8 +653,19 @@ public final class DaemonStore: LUNStore {
     }
 
     deinit {
-        if let proxy = try? daemon() {
-            try? Self.blocking { done in proxy.logout(session: self.session) { _ in done() } }
+        if !hasFailed, let connection {
+            try? Self.blocking(timeout: 5) { done in
+                let finish = CallOnce<Void> { _ in done() }
+                guard let proxy = try? Self.proxy(connection, onError: { _ in finish(()) }) else {
+                    finish(())
+                    return
+                }
+                proxy.logout(session: self.session) { _ in finish(()) }
+            }
+        } else if !hasFailed, let injectedDaemon {
+            try? Self.blocking(timeout: 5) { done in
+                injectedDaemon.logout(session: self.session) { _ in done() }
+            }
         }
         connection?.invalidate()
     }
@@ -706,14 +747,15 @@ public final class DaemonStore: LUNStore {
             DaemonTimeOnThisThread.add(took)
             recordFetch(offset: offset, length: length, took: took, ahead: ahead, speculative: false)
         }
-        var data: Data?
-        var err: Error?
+        let outcome = OSAllocatedUnfairLock<(data: Data?, err: Error?)>(initialState: (nil, nil))
         try daemonCall("a read") { proxy, done in
             proxy.read(session: session, offset: NSNumber(value: offset),
                        length: NSNumber(value: length)) { d, e in
-                data = d; err = e; done()
+                outcome.withLock { $0 = (d, e) }
+                done()
             }
         }
+        let (data, err) = outcome.withLock { $0 }
         if let err { throw err }
         guard let data, data.count == length else { throw POSIXError(.EIO) }
         return data
@@ -734,13 +776,14 @@ public final class DaemonStore: LUNStore {
     /// target does with a command from a connection it has lost is beyond
     /// any initiator.
     private func rawWrite(offset: UInt64, data: Data) throws {
-        var err: Error?
+        let outcome = OSAllocatedUnfairLock<Error?>(initialState: nil)
         try daemonCall("a write, which may still land,") { proxy, done in
             proxy.write(session: session, offset: NSNumber(value: offset), data: data) { e in
-                err = e; done()
+                outcome.withLock { $0 = e }
+                done()
             }
         }
-        if let err { throw err }
+        if let err = outcome.withLock({ $0 }) { throw err }
     }
 
     public func read(into buffer: UnsafeMutableRawBufferPointer, at offset: UInt64, length: Int) throws -> Int {
@@ -786,38 +829,40 @@ public final class DaemonStore: LUNStore {
         let started = Self.now()
         var lockedAt = started
         var daemonNanos: UInt64 = 0
+        // `ioLock` covers the entire write including failure invalidation so a
+        // concurrent RMW write cannot `cache.peek` stale pre-write bytes after
+        // a failed `rawWrite` before `cache.writeFailed` clears them.
         do {
-            // `ioLock` covers every write: it serialises RMW (two partial
-            // writes to one block must not lose an update) and pins
-            // cache-patch order to device order, or the cache diverges from
-            // the media. FSKit currently delivers one operation at a time;
-            // nothing here relies on that.
             ioLock.lock()
             lockedAt = Self.now()
             defer { ioLock.unlock() }
-            if plan.isExact {
-                let t = Self.now()
-                defer { daemonNanos &+= Self.now() &- t }
-                try rawWrite(offset: plan.alignedOffset, data: payload)
-                cache.didWrite(payload, at: plan.alignedOffset)
-            } else {
-                // Read-modify-write the partial edge blocks.
-                let t = Self.now()
-                defer { daemonNanos &+= Self.now() &- t }
-                // From memory when the cache holds every byte of it: under
-                // `ioLock` each acknowledged write is already patched in, so
-                // those bytes are what the device would answer, without the
-                // round trip.
-                var block = try cache.peek(offset: plan.alignedOffset, length: plan.alignedLength)
-                    ?? rawRead(offset: plan.alignedOffset, length: plan.alignedLength)
-                block.replaceSubrange(plan.skip ..< (plan.skip + plan.count), with: payload)
-                try rawWrite(offset: plan.alignedOffset, data: block)
-                cache.didWrite(block, at: plan.alignedOffset)
+            do {
+                if plan.isExact {
+                    let t = Self.now()
+                    defer { daemonNanos &+= Self.now() &- t }
+                    try rawWrite(offset: plan.alignedOffset, data: payload)
+                    cache.didWrite(payload, at: plan.alignedOffset)
+                } else {
+                    // Read-modify-write the partial edge blocks.
+                    let t = Self.now()
+                    defer { daemonNanos &+= Self.now() &- t }
+                    // From memory when the cache holds every byte of it: under
+                    // `ioLock` each acknowledged write is already patched in, so
+                    // those bytes are what the device would answer, without the
+                    // round trip.
+                    var block = try cache.peek(offset: plan.alignedOffset, length: plan.alignedLength)
+                        ?? rawRead(offset: plan.alignedOffset, length: plan.alignedLength)
+                    block.replaceSubrange(plan.skip ..< (plan.skip + plan.count), with: payload)
+                    try rawWrite(offset: plan.alignedOffset, data: block)
+                    cache.didWrite(block, at: plan.alignedOffset)
+                }
+                diskTier?.endWrite(offset: plan.alignedOffset, length: plan.alignedLength)
+            } catch {
+                cache.writeFailed(offset: plan.alignedOffset, length: plan.alignedLength)
+                diskTier?.endWrite(offset: plan.alignedOffset, length: plan.alignedLength)
+                throw error
             }
-            diskTier?.endWrite(offset: plan.alignedOffset, length: plan.alignedLength)
         } catch {
-            cache.writeFailed(offset: plan.alignedOffset, length: plan.alignedLength)
-            diskTier?.endWrite(offset: plan.alignedOffset, length: plan.alignedLength)
             recordWrite(offset: offset, length: plan.count, started: started, lockedAt: lockedAt,
                         daemonNanos: daemonNanos, rmw: !plan.isExact, failed: true)
             throw error
@@ -838,7 +883,7 @@ public final class DaemonStore: LUNStore {
     /// unmount, and when the data cache closes — which is why writes default
     /// to FUA.
     public func flush() throws {
-        var err: Error?
+        let outcome = OSAllocatedUnfairLock<Error?>(initialState: nil)
         let started = Self.now()
         defer {
             let took = Self.now() &- started
@@ -847,9 +892,12 @@ public final class DaemonStore: LUNStore {
             }
         }
         try daemonCall("a flush") { proxy, done in
-            proxy.flush(session: session) { e in err = e; done() }
+            proxy.flush(session: session) { e in
+                outcome.withLock { $0 = e }
+                done()
+            }
         }
-        if let err { throw err }
+        if let err = outcome.withLock({ $0 }) { throw err }
         lock.lock(); flushCount += 1; lock.unlock()
     }
 

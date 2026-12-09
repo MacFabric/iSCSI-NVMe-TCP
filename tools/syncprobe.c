@@ -46,7 +46,7 @@ static int report(const char * what, int rc, double started)
  * dirty for the flush that follows to push. Returns an open fd or -1. */
 static int write_new(const char * path, long long bytes)
 {
-    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) { fprintf(stderr, "open %s: %s\n", path, strerror(errno)); return -1; }
     char buf[65536];
     double t0 = now_ms();
@@ -54,7 +54,12 @@ static int write_new(const char * path, long long bytes)
         size_t n = left < (long long)sizeof buf ? (size_t)left : sizeof buf;
         arc4random_buf(buf, n);
         ssize_t w = write(fd, buf, n);
-        if (w < 0) { report("write", -1, t0); close(fd); return -1; }
+        if (w <= 0) {
+            if (w == 0) errno = EIO;
+            report("write", -1, t0);
+            close(fd);
+            return -1;
+        }
         left -= w;
     }
     report("write", 0, t0);
@@ -75,7 +80,14 @@ int main(int argc, char ** argv)
 
     if (!strcmp(mode, "write") || !strcmp(mode, "fsync") || !strcmp(mode, "fullfsync")) {
         if (argc < 4) { fprintf(stderr, "%s needs a byte count\n", mode); return 2; }
-        int fd = write_new(path, atoll(argv[3]));
+        char * end = NULL;
+        errno = 0;
+        long long bytes = strtoll(argv[3], &end, 10);
+        if (errno != 0 || end == argv[3] || *end != '\0' || bytes < 0) {
+            fprintf(stderr, "invalid byte count: %s\n", argv[3]);
+            return 2;
+        }
+        int fd = write_new(path, bytes);
         if (fd < 0) return 1;
         double t0 = now_ms();
         if (!strcmp(mode, "fsync"))     failures += report("fsync", fsync(fd), t0);
@@ -93,7 +105,7 @@ int main(int argc, char ** argv)
         int fd = open(path, O_RDONLY);
         if (fd < 0) { fprintf(stderr, "open %s: %s\n", path, strerror(errno)); return 1; }
         double t0 = now_ms();
-        failures += report("DKIOCSYNCHRONIZECACHE", ioctl(fd, DKIOCSYNCHRONIZECACHE), t0);
+        failures += report("DKIOCSYNCHRONIZECACHE", ioctl(fd, DKIOCSYNCHRONIZECACHE, NULL), t0);
         dk_synchronize_t sync;
         memset(&sync, 0, sizeof sync);
         t0 = now_ms();

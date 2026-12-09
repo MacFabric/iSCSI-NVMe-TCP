@@ -42,17 +42,16 @@
 // serve a RAM buffer from inside the dext, removing the daemon, the network,
 // the iSCSI target and the 4Kn block size in one step. If APFS wedges on that
 // too, the bug is in our SCSI emulation and the reproducer becomes tiny.
-#define ISCSI_DEXT_SCRATCH_DISK 1
+#ifndef ISCSI_DEXT_SCRATCH_DISK
+#define ISCSI_DEXT_SCRATCH_DISK 0
+#endif
 
 // DIAGNOSTIC BUILD, not a shipping mode. Present the LUN as a FIXED disk
 // (RMB=0) that is ready from the moment the controller starts, with geometry
-// hardcoded to the scratch target's. The point is to find out whether it is
-// the REMOVABLE modeling that suppresses the caching page: the block driver
-// runs its device init exactly once, and if a removable device is assumed to
-// have no write cache, the whole barrier/flush path never gets built. Reads
-// before the daemon attaches fail fast rather than parking, so an unattached
-// boot does not stall on the 16s task watchdog.
-#define ISCSI_DEXT_FIXED_DISK_PROBE 1
+// hardcoded to the scratch target's.
+#ifndef ISCSI_DEXT_FIXED_DISK_PROBE
+#define ISCSI_DEXT_FIXED_DISK_PROBE 0
+#endif
 #if ISCSI_DEXT_FIXED_DISK_PROBE
 enum : uint64_t { kProbeBlockCount = 10485760 };
 enum : uint32_t { kProbeBlockSize  = 4096 };
@@ -199,6 +198,12 @@ struct iSCSIDext_IVars
     IODispatchQueue * publishQueue;
 
     // --- daemon bridge ---
+    // Serializes access to tasks[], geometry, arenaMD/arena, and activeDataClient
+    // so ABA slot races, torn task reads, geometry underflows, and arena creation
+    // races are structurally impossible. ParallelTaskCompletion is ALWAYS invoked
+    // outside this queue.
+    IODispatchQueue * stateQueue;
+    IOUserClient * activeDataClient;
     IOBufferMemoryDescriptor * arenaMD; // shared payload arena (mapped by daemon)
     uint8_t * arena;
     bool lunPublished;
@@ -210,7 +215,7 @@ struct iSCSIDext_IVars
     ParkedTask tasks[kISCSIRequestSlotCount];
     uint64_t nextTaskTag;
     bool watchdogStarted;
-    bool watchdogRun;
+    uint32_t watchdogRun; // accessed via __atomic_load_n / __atomic_store_n
     // Read from the park path while the watchdog thread increments it; always
     // accessed with __atomic (relaxed is fine — it only ages slots).
     uint64_t watchdogTick;
@@ -257,16 +262,31 @@ bool iSCSIDext::init()
     ivars = IONewZero(iSCSIDext_IVars, 1);
     if (ivars == nullptr) return false;
     ivars->highestTargetID = kHighestTargetID;
+    if (IODispatchQueue::Create("iSCSIStateQueue", 0, 0, &ivars->stateQueue) != kIOReturnSuccess ||
+        ivars->stateQueue == nullptr) {
+        IOSafeDeleteNULL(ivars, iSCSIDext_IVars, 1);
+        return false;
+    }
     return true;
 }
 
 void iSCSIDext::free()
 {
     if (ivars != nullptr) {
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            OSSafeReleaseNULL(ivars->tasks[i].completion);
+            OSSafeReleaseNULL(ivars->tasks[i].dataMD);
+            ivars->tasks[i].dataPtr = nullptr;
+            ivars->tasks[i].dataLen = 0;
+        }
+        OSSafeReleaseNULL(ivars->arenaMD);
+        ivars->arena = nullptr;
         OSSafeReleaseNULL(ivars->scratchMD);
         OSSafeReleaseNULL(ivars->publishQueue);
         OSSafeReleaseNULL(ivars->watchdogQueue);
+        OSSafeReleaseNULL(ivars->stateQueue);
         ivars->scratch = nullptr;
+        ivars->activeDataClient = nullptr;
     }
     IOSafeDeleteNULL(ivars, iSCSIDext_IVars, 1);
     super::free();
@@ -295,7 +315,7 @@ IMPL(iSCSIDext, Stop)
 {
     Log("Stop");
     if (ivars != nullptr) {
-        ivars->watchdogRun = false;          // let the loop exit
+        __atomic_store_n(&ivars->watchdogRun, 0u, __ATOMIC_RELEASE);
         AbortAllParkedTasks("controller stopping");
     }
     return Stop(provider, SUPERDISPATCH);
@@ -428,7 +448,7 @@ IMPL(iSCSIDext, UserMapHBAData)
     // Called for every SCSIParallelTask created in the kernel. We keep no
     // per-task DMA state (the daemon owns the buffers); just hand out a
     // unique id the kernel uses to identify the task.
-    *uniqueTaskID = ivars->nextTaskID++;
+    *uniqueTaskID = __atomic_fetch_add(&ivars->nextTaskID, 1u, __ATOMIC_RELAXED);
     return kIOReturnSuccess;
 }
 
@@ -459,8 +479,14 @@ IMPL(iSCSIDext, UserStartController)
         }
         if (ivars->watchdogQueue != nullptr) {
             ivars->watchdogStarted = true;
-            ivars->watchdogRun = true;
-            ivars->watchdogQueue->DispatchAsync(^{ WatchdogLoop(); });
+            __atomic_store_n(&ivars->watchdogRun, 1u, __ATOMIC_RELEASE);
+            // Retain `this` for the lifetime of the watchdog block so `free()`
+            // cannot destroy `ivars` while the loop is running.
+            this->retain();
+            ivars->watchdogQueue->DispatchAsync(^{
+                WatchdogLoop();
+                this->release();
+            });
         }
     }
 
@@ -628,96 +654,146 @@ MakeSense(uint8_t * sense, uint8_t key, uint8_t asc, uint8_t ascq)
 
 // --- Daemon bridge (LOCALONLY; called by iSCSIUserClient in-process). ------
 
-IOBufferMemoryDescriptor *
-iSCSIDext::CopyPayloadArena()
+bool
+iSCSIDext::ClaimDataClient(IOUserClient * client)
 {
-    if (ivars->arenaMD == nullptr) {
-        kern_return_t ret = IOBufferMemoryDescriptor::Create(
-            kIOMemoryDirectionInOut, kISCSIDataRegionBytes, 8, &ivars->arenaMD);
-        if (ret != kIOReturnSuccess || ivars->arenaMD == nullptr) {
-            Log("arena Create failed: 0x%x", ret);
-            return nullptr;
+    if (client == nullptr || ivars == nullptr || ivars->stateQueue == nullptr) return false;
+    __block bool claimed = false;
+    ivars->stateQueue->DispatchSync(^{
+        if (ivars->activeDataClient == nullptr || ivars->activeDataClient == client) {
+            ivars->activeDataClient = client;
+            claimed = true;
         }
-        IOAddressSegment seg = {};
-        if (ivars->arenaMD->GetAddressRange(&seg) == kIOReturnSuccess) {
-            ivars->arena = reinterpret_cast<uint8_t *>(seg.address);
-        }
-        Log("payload arena ready: %u bytes", (unsigned)kISCSIDataRegionBytes);
-    }
-    ivars->arenaMD->retain();
-    return ivars->arenaMD;
+    });
+    return claimed;
 }
 
 void
+iSCSIDext::ReleaseDataClient(IOUserClient * client)
+{
+    if (client == nullptr || ivars == nullptr || ivars->stateQueue == nullptr) return;
+    ivars->stateQueue->DispatchSync(^{
+        if (ivars->activeDataClient == client) {
+            ivars->activeDataClient = nullptr;
+        }
+    });
+}
+
+bool
+iSCSIDext::IsDataClient(IOUserClient * client)
+{
+    if (client == nullptr || ivars == nullptr || ivars->stateQueue == nullptr) return false;
+    __block bool match = false;
+    ivars->stateQueue->DispatchSync(^{
+        match = (ivars->activeDataClient == client);
+    });
+    return match;
+}
+
+IOBufferMemoryDescriptor *
+iSCSIDext::CopyPayloadArena()
+{
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return nullptr;
+    __block IOBufferMemoryDescriptor * out = nullptr;
+    ivars->stateQueue->DispatchSync(^{
+        if (ivars->arenaMD == nullptr) {
+            IOBufferMemoryDescriptor * md = nullptr;
+            kern_return_t ret = IOBufferMemoryDescriptor::Create(
+                kIOMemoryDirectionInOut, kISCSIDataRegionBytes, 8, &md);
+            if (ret != kIOReturnSuccess || md == nullptr) {
+                Log("arena Create failed: 0x%x", ret);
+                return;
+            }
+            IOAddressSegment seg = {};
+            if (md->GetAddressRange(&seg) != kIOReturnSuccess ||
+                seg.address == 0 || seg.length < kISCSIDataRegionBytes) {
+                Log("arena GetAddressRange failed or short (len=%llu)", seg.length);
+                OSSafeReleaseNULL(md);
+                return;
+            }
+            ivars->arenaMD = md;
+            ivars->arena = reinterpret_cast<uint8_t *>(seg.address);
+            memset(ivars->arena, 0, kISCSIDataRegionBytes);
+            Log("payload arena ready: %u bytes", (unsigned)kISCSIDataRegionBytes);
+        }
+        ivars->arenaMD->retain();
+        out = ivars->arenaMD;
+    });
+    return out;
+}
+
+bool
 iSCSIDext::SetLUNGeometry(uint32_t blockSize, uint64_t blockCount)
 {
-    // Compare what the family ALREADY believes against what it would believe
-    // after this update, rather than tracking daemon-attach edges. Those are
-    // not the same question: with ISCSI_DEXT_FIXED_DISK_PROBE the medium is
-    // present from controller start on hardcoded geometry, so a daemon that
-    // attaches and reports exactly that geometry changes nothing the family can
-    // observe — and announcing a change anyway costs a full media re-probe.
-    uint32_t oldSize    = kLUNBlockSize;
-    uint64_t oldCount   = kLUNBlockCount;
-    bool     oldPresent = kMediumPresent;
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return false;
+    const bool unpublish = (blockSize == 0 && blockCount == 0);
+    if (!unpublish) {
+        if (blockSize < 512 || blockSize > kISCSISlotPayloadBytes ||
+            (blockSize & (blockSize - 1)) != 0 ||
+            blockCount == 0 || blockCount > (~0ull / (uint64_t)blockSize)) {
+            Log("refusing invalid LUN geometry: %u x %llu", blockSize, blockCount);
+            return false;
+        }
+    }
 
-    ivars->lunBlockSize  = blockSize;
-    ivars->lunBlockCount = blockCount;
-    ivars->lunPublished  = (blockSize != 0 && blockCount != 0);
-    if (ivars->lunPublished) ivars->everPublished = true;
+    __block bool changed = false;
+    __block uint32_t newSize = 0;
+    __block uint64_t newCount = 0;
+    __block bool newPresent = false;
+    __block bool published = false;
+    ivars->stateQueue->DispatchSync(^{
+        uint32_t oldSize    = kLUNBlockSize;
+        uint64_t oldCount   = kLUNBlockCount;
+        bool     oldPresent = kMediumPresent;
 
-    uint32_t newSize    = kLUNBlockSize;
-    uint64_t newCount   = kLUNBlockCount;
-    bool     newPresent = kMediumPresent;
+        if (unpublish) {
+            ivars->lunPublished  = false;
+            ivars->lunBlockSize  = 0;
+            ivars->lunBlockCount = 0;
+        } else {
+            ivars->lunBlockSize  = blockSize;
+            ivars->lunBlockCount = blockCount;
+            ivars->lunPublished  = true;
+            ivars->everPublished = true;
+        }
 
-    // A capacity change while the medium stays present counts too: a daemon
-    // that reconnects to a differently-sized LUN without an intervening empty
-    // edge would otherwise leave the family serving stale capacity.
-    bool changed = (newPresent != oldPresent) ||
-                   (newPresent && (newSize != oldSize || newCount != oldCount));
+        newSize    = kLUNBlockSize;
+        newCount   = kLUNBlockCount;
+        newPresent = kMediumPresent;
+        published  = ivars->lunPublished;
+
+        changed = (newPresent != oldPresent) ||
+                  (newPresent && (newSize != oldSize || newCount != oldCount));
+    });
 
     Log("LUN geometry: %u x %llu (ready=%d) effective %u x %llu present=%d changed=%d",
-        blockSize, blockCount, ivars->lunPublished ? 1 : 0,
+        blockSize, blockCount, published ? 1 : 0,
         newSize, newCount, newPresent ? 1 : 0, changed ? 1 : 0);
 
-    // The SCSI family probes the bus once, right after the controller starts.
-    // If the daemon connects after that (the normal case — it has to log in to
-    // the target first), the LUN was NOT READY at probe time and nothing ever
-    // re-examines it, so no /dev/disk is created. Telling the family the media
-    // parameters changed makes it re-read capacity and attach.
-    //
-    // Dispatched off this queue on purpose: this runs from the user client's
-    // ExternalMethod, and calling back into the framework inline is what
-    // deadlocked UserCreateTargetForID.
-    // Fire on BOTH edges. Publish makes the family attach the new medium;
-    // unpublish makes it drop its buffer cache and disk objects IMMEDIATELY.
-    // Without the unpublish edge the kernel keeps serving pre-swap cached
-    // content until a TUR poll happens to notice the medium left (~3s) — and
-    // a daemon bounce inside that window swaps the medium underneath a live
-    // cache: newfs/fsck then validate against stale pages and fail with EIO.
-    // What must NOT fire is a re-probe when nothing observable changed: that
-    // tears the media down and rebuilds it underneath whatever is using it.
     if (changed && ivars->publishQueue != nullptr) {
+        this->retain();
         ivars->publishQueue->DispatchAsync(^{
             kern_return_t r = UserCallMediaParametersHaveChanged();
             Log("media parameters changed -> 0x%x", r);
+            this->release();
         });
     }
+    return true;
 }
 
 void
 iSCSIDext::CopyStats(uint64_t * out, uint32_t count)
 {
-    if (out == nullptr || count < kISCSIStatsScalarCount) return;
+    if (out == nullptr || count < kISCSIStatsScalarCount || ivars == nullptr || ivars->stateQueue == nullptr) return;
 
-    // Census the slot table the same way the watchdog does, so a caller gets
-    // the live/zombie picture even when the watchdog's log line cannot be seen.
-    uint32_t live = 0, zombies = 0;
-    for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-        uint32_t s = SlotState(&ivars->tasks[i]);
-        if (s == kSlotParked || s == kSlotFetched) live++;
-        else if (s == kSlotZombie) zombies++;
-    }
+    __block uint32_t live = 0, zombies = 0;
+    ivars->stateQueue->DispatchSync(^{
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            uint32_t s = SlotState(&ivars->tasks[i]);
+            if (s == kSlotParked || s == kSlotFetched) live++;
+            else if (s == kSlotZombie) zombies++;
+        }
+    });
 
     out[kISCSIStatsParked]        = __atomic_load_n(&ivars->cParked, __ATOMIC_RELAXED);
     out[kISCSIStatsParkFull]      = __atomic_load_n(&ivars->cParkFull, __ATOMIC_RELAXED);
@@ -729,9 +805,6 @@ iSCSIDext::CopyStats(uint64_t * out, uint32_t count)
     out[kISCSIStatsZombieExpired] = __atomic_load_n(&ivars->cZombieExpired, __ATOMIC_RELAXED);
     out[kISCSIStatsInflight]      = live;
     out[kISCSIStatsZombies]       = zombies;
-    // The watchdog bumps this every 2s. Sampling it twice a few seconds apart
-    // says whether the dext's own thread is still running — which is precisely
-    // what a stopped log heartbeat cannot distinguish from logging having died.
     out[kISCSIStatsWatchdogTick]  = __atomic_load_n(&ivars->watchdogTick, __ATOMIC_RELAXED);
     out[kISCSIStatsTruncated]     = __atomic_load_n(&ivars->cTruncated, __ATOMIC_RELAXED);
 }
@@ -743,32 +816,23 @@ iSCSIDext::FetchPendingTask(uint64_t * taskTag, uint32_t * slotIndex,
                             uint64_t * cdbLow, uint64_t * cdbHigh,
                             uint32_t * cdbLength)
 {
-    // FIFO: hand tasks to the daemon in SUBMISSION order, not slot order.
-    // taskTag is assigned monotonically under the serialized park path, so the
-    // parked task with the smallest tag is the oldest. Slot-scan order would
-    // reorder same-LBA rewrites (the kernel rewrites superblocks/GPT headers
-    // back-to-back), and a reordered pair leaves the OLDER content on the
-    // target — nondeterministic corruption that CRC-per-op tracing can't see.
-    uint32_t best = kISCSIRequestSlotCount;
-    uint64_t bestTag = ~0ull;
-    for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-        ParkedTask * t = &ivars->tasks[i];
-        if (SlotState(t) != kSlotParked) continue;
-        if (t->taskTag < bestTag) { bestTag = t->taskTag; best = i; }
-    }
-    for (; best < kISCSIRequestSlotCount; best++) {
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return false;
+    __block bool found = false;
+    ivars->stateQueue->DispatchSync(^{
+        uint32_t best = kISCSIRequestSlotCount;
+        uint64_t bestTag = ~0ull;
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            ParkedTask * t = &ivars->tasks[i];
+            if (SlotState(t) != kSlotParked) continue;
+            if (t->taskTag < bestTag) { bestTag = t->taskTag; best = i; }
+        }
+        if (best >= kISCSIRequestSlotCount) return;
+
         ParkedTask * t = &ivars->tasks[best];
-        // Winning the CAS claims the hand-off; the fields below are stable for
-        // any state past Parking (only the park path writes them, and it can
-        // only touch a Free slot). A concurrent watchdog claim (Fetched ->
-        // Completing) nulls the completion/buffer pointers but never these.
-        // (If the CAS races away, fall through to plain scan order — the
-        // ordering gate in the daemon still serializes overlapping ranges.)
-        if (!SlotCAS(t, kSlotParked, kSlotFetched)) continue;
-        uint32_t i = best;
+        SlotStore(t, kSlotFetched);
         CountUp(&ivars->cFetched);
         *taskTag        = t->taskTag;
-        *slotIndex      = i;
+        *slotIndex      = best;
         *targetID       = (uint32_t)t->targetID;
         *lun            = 0;
         *direction      = t->direction;
@@ -781,61 +845,55 @@ iSCSIDext::FetchPendingTask(uint64_t * taskTag, uint32_t * slotIndex,
         *cdbLow    = lo;
         *cdbHigh   = hi;
         *cdbLength = t->cdbLength;
-        return true;
-    }
-    return false;
+        found = true;
+    });
+    return found;
 }
 
-// Completes one parked slot with a delivery failure. Safe from any context:
-// claims the slot with a CAS against both claimable states, so it can never
-// race the daemon's completion into a double ParallelTaskCompletion.
-void
+bool
 iSCSIDext::FailParkedSlot(uint32_t index)
 {
-    ParkedTask * t = &ivars->tasks[index];
-    // Only Parked and Fetched slots are ours to fail. Parking slots are
-    // half-written (the completion pointer isn't there yet) — the park path
-    // will finish and the slot ages from its NEW parkTick. Completing slots
-    // already have an owner; Zombie slots were already answered.
-    bool wasFetched = false;
-    if (SlotCAS(t, kSlotParked, kSlotCompleting)) {
-        wasFetched = false;
-    } else if (SlotCAS(t, kSlotFetched, kSlotCompleting)) {
-        wasFetched = true;
-    } else {
-        return;
-    }
+    if (ivars == nullptr || ivars->stateQueue == nullptr || index >= kISCSIRequestSlotCount) return false;
+    __block bool failed = false;
+    __block OSAction * completion = nullptr;
+    __block SCSIUserParallelResponse resp = {};
 
-    SCSIUserParallelResponse resp = {};
-    resp.version = kScsiUserParallelTaskResponseCurrentVersion1;
-    resp.fTargetID = t->targetID;
-    resp.fControllerTaskIdentifier = t->controllerTaskID;
-    // Delivery failure (rather than CHECK CONDITION) tells the stack the
-    // command never reached the device, so it can retry or fail the I/O
-    // promptly instead of interpreting stale sense data.
-    resp.fServiceResponse  = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
-    resp.fCompletionStatus = kSCSITaskStatus_DeliveryFailure;
-    resp.fBytesTransferred = 0;
+    ivars->stateQueue->DispatchSync(^{
+        ParkedTask * t = &ivars->tasks[index];
+        uint32_t s = SlotState(t);
+        if (s != kSlotParked && s != kSlotFetched) return;
+        bool wasFetched = (s == kSlotFetched);
 
-    OSAction * completion = t->completion;
-    OSSafeReleaseNULL(t->dataMD);
-    t->completion = nullptr;
-    t->dataPtr = nullptr; t->dataLen = 0;
+        resp.version = kScsiUserParallelTaskResponseCurrentVersion1;
+        resp.fTargetID = t->targetID;
+        resp.fControllerTaskIdentifier = t->controllerTaskID;
+        resp.fServiceResponse  = kSCSIServiceResponse_SERVICE_DELIVERY_OR_TARGET_FAILURE;
+        resp.fCompletionStatus = kSCSITaskStatus_DeliveryFailure;
+        resp.fBytesTransferred = 0;
+
+        completion = t->completion;
+        OSSafeReleaseNULL(t->dataMD);
+        t->completion = nullptr;
+        t->dataPtr = nullptr;
+        t->dataLen = 0;
+
+        if (wasFetched) {
+            t->zombieTick = __atomic_load_n(&ivars->watchdogTick, __ATOMIC_RELAXED);
+            SlotStore(t, kSlotZombie);
+        } else {
+            if (ivars->arena != nullptr) {
+                memset(ivars->arena + ((uint64_t)index * kISCSISlotPayloadBytes), 0, kISCSISlotPayloadBytes);
+            }
+            SlotStore(t, kSlotFree);
+        }
+        failed = true;
+    });
 
     if (completion != nullptr) {
         ParallelTaskCompletion(completion, resp);
         completion->release();
     }
-
-    if (wasFetched) {
-        // The daemon still holds this slot index and may yet write into its
-        // arena window or post a late completion. Quarantine the slot; it is
-        // freed by that late completion, by daemon disconnect, or by expiry.
-        t->zombieTick = __atomic_load_n(&ivars->watchdogTick, __ATOMIC_RELAXED);
-        SlotStore(t, kSlotZombie);
-    } else {
-        SlotStore(t, kSlotFree);
-    }
+    return failed;
 }
 
 void
@@ -845,54 +903,49 @@ iSCSIDext::WatchdogLoop()
         (unsigned)kWatchdogIntervalMs,
         (unsigned)(kWatchdogIntervalMs * kWatchdogTimeoutTicks / 1000));
     uint64_t lastStatsTick = 0;
-    while (ivars != nullptr && ivars->watchdogRun) {
+    while (ivars != nullptr && __atomic_load_n(&ivars->watchdogRun, __ATOMIC_ACQUIRE) != 0) {
         IOSleep(kWatchdogIntervalMs);
-        if (ivars == nullptr || !ivars->watchdogRun) break;
+        if (ivars == nullptr || __atomic_load_n(&ivars->watchdogRun, __ATOMIC_ACQUIRE) == 0) break;
         uint64_t tick =
             __atomic_add_fetch(&ivars->watchdogTick, 1, __ATOMIC_RELAXED);
 
-        uint32_t timedOut = 0, live = 0, zombies = 0;
-        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-            ParkedTask * t = &ivars->tasks[i];
-            uint32_t s = SlotState(t);
-            if (s == kSlotParked || s == kSlotFetched) {
-                live++;
-                // parkTick is safe to read here: it is written before the
-                // release-store to Parked and we loaded the state with acquire.
-                // (An ABA slot — freed and re-parked between this check and the
-                // claim inside FailParkedSlot — could fail a fresh task; the
-                // stack just retries that I/O, and the window is instants out
-                // of a 2s tick.)
-                if (tick - t->parkTick >= kWatchdogTimeoutTicks) {
-                    FailParkedSlot(i);
-                    CountUp(&ivars->cWatchdogFail);
-                    timedOut++;
-                }
-            } else if (s == kSlotZombie) {
-                zombies++;
-                // Nothing has touched the slot since the daemon went quiet on
-                // it for a full watchdog timeout AND a full quarantine period;
-                // its servicer is long since timed out or dead. Reclaim.
-                if (tick - t->zombieTick >= kWatchdogTimeoutTicks) {
-                    if (SlotCAS(t, kSlotZombie, kSlotFree)) {
+        uint32_t timedOutIndices[kISCSIRequestSlotCount];
+        uint32_t * timedOutPtr = timedOutIndices;
+        __block uint32_t timedOutCount = 0, live = 0, zombies = 0;
+        ivars->stateQueue->DispatchSync(^{
+            for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+                ParkedTask * t = &ivars->tasks[i];
+                uint32_t s = SlotState(t);
+                if (s == kSlotParked || s == kSlotFetched) {
+                    live++;
+                    if (tick - t->parkTick >= kWatchdogTimeoutTicks) {
+                        timedOutPtr[timedOutCount++] = i;
+                    }
+                } else if (s == kSlotZombie) {
+                    zombies++;
+                    if (tick - t->zombieTick >= kWatchdogTimeoutTicks) {
+                        if (ivars->arena != nullptr) {
+                            memset(ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes), 0, kISCSISlotPayloadBytes);
+                        }
+                        SlotStore(t, kSlotFree);
                         CountUp(&ivars->cZombieExpired);
                     }
                 }
             }
+        });
+
+        uint32_t failedNow = 0;
+        for (uint32_t k = 0; k < timedOutCount; k++) {
+            if (FailParkedSlot(timedOutIndices[k])) {
+                CountUp(&ivars->cWatchdogFail);
+                failedNow++;
+            }
         }
-        if (timedOut != 0) {
-            Log("watchdog: failed %u task(s) the daemon never answered", timedOut);
+        if (failedNow != 0) {
+            Log("watchdog: failed %u task(s) the daemon never answered", failedNow);
         }
-        // A stats heartbeat every ~30s, and immediately on any watchdog action.
-        //
-        // Logged UNCONDITIONALLY, not just while work is in flight. Gating it
-        // on `live != 0 || zombies != 0` made the counters go silent during a
-        // wedge — precisely the moment they are worth having — and that
-        // silence was misread as "our queue is idle, so the stall is not ours".
-        // It is not evidence either way: a request the family never dispatches
-        // to us leaves our table empty and our log quiet.
         bool due = (tick - lastStatsTick) >= 15;
-        if (timedOut != 0 || due) {
+        if (failedNow != 0 || due) {
             lastStatsTick = tick;
             Log("stats: parked=%llu full=%llu fetched=%llu completed=%llu "
                 "wdFail=%llu aborted=%llu zLate=%llu zExpired=%llu "
@@ -914,24 +967,27 @@ iSCSIDext::WatchdogLoop()
 void
 iSCSIDext::AbortAllParkedTasks(const char * reason)
 {
-    uint32_t n = 0, reclaimed = 0;
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return;
+    uint32_t n = 0;
     for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-        ParkedTask * t = &ivars->tasks[i];
-        uint32_t s = SlotState(t);
-        if (s == kSlotParked || s == kSlotFetched) {
-            FailParkedSlot(i);
+        if (FailParkedSlot(i)) {
             CountUp(&ivars->cAborted);
             n++;
         }
-        // This runs when the daemon disconnects (or the controller stops):
-        // nothing can write a quarantined slot's arena window any more, and
-        // the very fail above may have just re-quarantined a Fetched slot.
-        // Free them all.
-        s = SlotState(t);
-        if (s == kSlotZombie && SlotCAS(t, kSlotZombie, kSlotFree)) {
-            reclaimed++;
-        }
     }
+    __block uint32_t reclaimed = 0;
+    ivars->stateQueue->DispatchSync(^{
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            ParkedTask * t = &ivars->tasks[i];
+            if (SlotState(t) == kSlotZombie) {
+                if (ivars->arena != nullptr) {
+                    memset(ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes), 0, kISCSISlotPayloadBytes);
+                }
+                SlotStore(t, kSlotFree);
+                reclaimed++;
+            }
+        }
+    });
     if (n != 0 || reclaimed != 0) {
         Log("aborted %u parked task(s), reclaimed %u zombie slot(s): %s",
             n, reclaimed, reason);
@@ -941,14 +997,23 @@ iSCSIDext::AbortAllParkedTasks(const char * reason)
 uint32_t
 iSCSIDext::AbortParkedTasksFor(uint64_t targetID, uint64_t lun)
 {
-    (void)lun; // single LUN per target for now
+    (void)lun; // single LUN (0) per target
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return 0;
+    uint32_t candidates[kISCSIRequestSlotCount];
+    uint32_t * candidatesPtr = candidates;
+    __block uint32_t count = 0;
+    ivars->stateQueue->DispatchSync(^{
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            ParkedTask * t = &ivars->tasks[i];
+            uint32_t s = SlotState(t);
+            if ((s == kSlotParked || s == kSlotFetched) && t->targetID == targetID) {
+                candidatesPtr[count++] = i;
+            }
+        }
+    });
     uint32_t n = 0;
-    for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-        ParkedTask * t = &ivars->tasks[i];
-        uint32_t s = SlotState(t);
-        // targetID is stable for any state past Parking (see FetchPendingTask).
-        if ((s == kSlotParked || s == kSlotFetched) && t->targetID == targetID) {
-            FailParkedSlot(i);
+    for (uint32_t k = 0; k < count; k++) {
+        if (FailParkedSlot(candidates[k])) {
             CountUp(&ivars->cAborted);
             n++;
         }
@@ -956,78 +1021,113 @@ iSCSIDext::AbortParkedTasksFor(uint64_t targetID, uint64_t lun)
     return n;
 }
 
+uint32_t
+iSCSIDext::AbortParkedTask(uint64_t targetID, uint64_t lun, uint64_t controllerTaskID)
+{
+    (void)lun;
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return 0;
+    __block uint32_t matchIndex = kISCSIRequestSlotCount;
+    ivars->stateQueue->DispatchSync(^{
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            ParkedTask * t = &ivars->tasks[i];
+            uint32_t s = SlotState(t);
+            if ((s == kSlotParked || s == kSlotFetched) &&
+                t->targetID == targetID && t->controllerTaskID == controllerTaskID) {
+                matchIndex = i;
+                break;
+            }
+        }
+    });
+    if (matchIndex < kISCSIRequestSlotCount && FailParkedSlot(matchIndex)) {
+        CountUp(&ivars->cAborted);
+        return 1;
+    }
+    return 0;
+}
+
 void
 iSCSIDext::CompleteTaskFromDaemonEx(uint64_t taskTag, uint32_t scsiStatus,
                                     uint32_t dataLength, uint32_t senseLength)
 {
-    for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-        ParkedTask * t = &ivars->tasks[i];
-        uint32_t s = SlotState(t);
-        // taskTag is stable for any state past Parking (written only while the
-        // park path owns the slot), so this filter is safe.
-        if (s == kSlotFree || s == kSlotParking) continue;
-        if (t->taskTag != taskTag) continue;
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return;
+    __block bool found = false;
+    __block OSAction * completion = nullptr;
+    __block SCSIUserParallelResponse resp = {};
 
-        if (s == kSlotZombie) {
-            // The watchdog already answered the kernel for this task; the late
-            // completion just lifts the quarantine on the slot.
-            if (SlotCAS(t, kSlotZombie, kSlotFree)) {
+    ivars->stateQueue->DispatchSync(^{
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            ParkedTask * t = &ivars->tasks[i];
+            uint32_t s = SlotState(t);
+            if (s == kSlotFree || s == kSlotParking) continue;
+            if (t->taskTag != taskTag) continue;
+
+            found = true;
+            if (s == kSlotZombie) {
+                if (ivars->arena != nullptr) {
+                    memset(ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes), 0, kISCSISlotPayloadBytes);
+                }
+                SlotStore(t, kSlotFree);
                 CountUp(&ivars->cZombieLate);
+                return;
             }
+            if (s != kSlotFetched) return;
+
+            resp.version = kScsiUserParallelTaskResponseCurrentVersion1;
+            resp.fTargetID = t->targetID;
+            resp.fControllerTaskIdentifier = t->controllerTaskID;
+            resp.fServiceResponse  = kSCSIServiceResponse_TASK_COMPLETE;
+            resp.fCompletionStatus = (scsiStatus == 0) ? kSCSITaskStatus_GOOD
+                                                       : kSCSITaskStatus_CHECK_CONDITION;
+
+            uint8_t * slot = ivars->arena
+                ? ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes) : nullptr;
+
+            if (scsiStatus != 0 && senseLength > 0 && slot != nullptr) {
+                uint32_t n = senseLength > kMaxSenseBufferSize ? kMaxSenseBufferSize : senseLength;
+                if (n > 255) n = 255;
+                memcpy(resp.fSenseBuffer, slot, n);
+                resp.fSenseLength = (uint8_t)n;
+                resp.fBytesTransferred = 0;
+            } else if (t->direction == kISCSIDirectionRead) {
+                if (scsiStatus == 0 && dataLength > 0 && slot != nullptr && t->dataPtr != nullptr) {
+                    uint64_t n = dataLength;
+                    if (n > t->dataLen) n = t->dataLen;
+                    if (n > t->transferLength) n = t->transferLength;
+                    if (n > kISCSISlotPayloadBytes) n = kISCSISlotPayloadBytes;
+                    memcpy(t->dataPtr, slot, (size_t)n);
+                    resp.fBytesTransferred = n;
+                } else {
+                    resp.fBytesTransferred = 0;
+                }
+            } else if (t->direction == kISCSIDirectionWrite && scsiStatus == 0) {
+                uint64_t n = dataLength;
+                if (n > t->transferLength) n = t->transferLength;
+                if (n > kISCSISlotPayloadBytes) n = kISCSISlotPayloadBytes;
+                resp.fBytesTransferred = n;
+            } else {
+                resp.fBytesTransferred = 0;
+            }
+
+            if (slot != nullptr) {
+                memset(slot, 0, kISCSISlotPayloadBytes);
+            }
+            completion = t->completion;
+            OSSafeReleaseNULL(t->dataMD);
+            t->completion = nullptr;
+            t->dataPtr = nullptr;
+            t->dataLen = 0;
+            SlotStore(t, kSlotFree);
+            CountUp(&ivars->cCompleted);
             return;
         }
+    });
 
-        // Claim it, or lose to the watchdog. Losing means the watchdog just
-        // failed this task; it left the slot quarantined, so lift that.
-        if (!SlotCAS(t, kSlotFetched, kSlotCompleting)) {
-            if (SlotState(t) == kSlotZombie && t->taskTag == taskTag &&
-                SlotCAS(t, kSlotZombie, kSlotFree)) {
-                CountUp(&ivars->cZombieLate);
-            }
-            return;
-        }
-
-        SCSIUserParallelResponse resp = {};
-        resp.version = kScsiUserParallelTaskResponseCurrentVersion1;
-        resp.fTargetID = t->targetID;
-        resp.fControllerTaskIdentifier = t->controllerTaskID;
-        resp.fServiceResponse  = kSCSIServiceResponse_TASK_COMPLETE;
-        resp.fCompletionStatus = (scsiStatus == 0) ? kSCSITaskStatus_GOOD
-                                                   : kSCSITaskStatus_CHECK_CONDITION;
-
-        const uint8_t * slot = ivars->arena
-            ? ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes) : nullptr;
-
-        if (scsiStatus != 0 && senseLength > 0 && slot != nullptr) {
-            uint32_t n = senseLength > kMaxSenseBufferSize ? kMaxSenseBufferSize : senseLength;
-            if (n > 255) n = 255; // fSenseLength is a uint8_t
-            memcpy(resp.fSenseBuffer, slot, n);
-            resp.fSenseLength = (uint8_t)n;
-        } else if (t->direction == kISCSIDirectionRead && dataLength > 0 &&
-                   slot != nullptr && t->dataPtr != nullptr) {
-            uint64_t n = dataLength;
-            if (n > t->dataLen) n = t->dataLen;
-            if (n > kISCSISlotPayloadBytes) n = kISCSISlotPayloadBytes;
-            memcpy(t->dataPtr, slot, (size_t)n);
-            resp.fBytesTransferred = n;
-        } else if (scsiStatus == 0) {
-            resp.fBytesTransferred = dataLength;
-        }
-
-        OSAction * completion = t->completion;
-        OSSafeReleaseNULL(t->dataMD);
-        t->completion = nullptr;
-        t->dataPtr = nullptr; t->dataLen = 0;
-        SlotStore(t, kSlotFree);
-        CountUp(&ivars->cCompleted);
-
-        if (completion != nullptr) {
-            ParallelTaskCompletion(completion, resp);
-            completion->release();
-        }
-        return;
+    if (completion != nullptr) {
+        ParallelTaskCompletion(completion, resp);
+        completion->release();
+    } else if (!found) {
+        Log("CompleteTaskFromDaemon: unknown tag %llu", taskTag);
     }
-    Log("CompleteTaskFromDaemon: unknown tag %llu", taskTag);
 }
 
 kern_return_t
@@ -1090,8 +1190,22 @@ IMPL(iSCSIDext, UserProcessParallelTask)
     }
     Log("task: target=%llu op=0x%02x len=%llu buf=%s",
         parallelRequest.fTargetID, op, avail, buf ? "ok" : "none");
-    // Only LUN 0 exists on this target.
-    const bool lunZero = (parallelRequest.fLogicalUnitBytes[1] == 0);
+    // Only LUN 0 exists on this target; check all 8 bytes of the SAM LUN field.
+    bool lunZero = true;
+    for (int i = 0; i < 8; i++) {
+        if (parallelRequest.fLogicalUnitBytes[i] != 0) { lunZero = false; break; }
+    }
+    // Snapshot geometry atomically under stateQueue for this command.
+    __block bool mediumPresent = false;
+    __block uint32_t snapBlockSize = 0;
+    __block uint64_t snapBlockCount = 0;
+    __block bool hasArena = false;
+    ivars->stateQueue->DispatchSync(^{
+        mediumPresent = kMediumPresent;
+        snapBlockSize = kLUNBlockSize;
+        snapBlockCount = kLUNBlockCount;
+        hasArena = (ivars->arena != nullptr);
+    });
 
     if (parallelRequest.fTargetID != kVirtualTargetID) {
         // The family scans every ID up to UserReportHighestSupportedDeviceID;
@@ -1202,16 +1316,16 @@ IMPL(iSCSIDext, UserProcessParallelTask)
 
     case 0x25: { // READ CAPACITY (10)
 #if !ISCSI_DEXT_SCRATCH_DISK
-        if (!kMediumPresent) {
+        if (!mediumPresent || snapBlockCount == 0 || snapBlockSize == 0) {
             resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
             resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x02, 0x3A, 0x00);
             break;
         }
 #endif
         uint8_t cap[8] = {};
-        uint64_t lastLBA = kLUNBlockCount - 1;
+        uint64_t lastLBA = snapBlockCount - 1;
         PutBE32(&cap[0], lastLBA > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)lastLBA);
-        PutBE32(&cap[4], kLUNBlockSize);
+        PutBE32(&cap[4], snapBlockSize);
         uint64_t n = avail < sizeof(cap) ? avail : sizeof(cap);
         if (buf && n) memcpy(buf, cap, (size_t)n);
         resp.fBytesTransferred = n;
@@ -1225,15 +1339,15 @@ IMPL(iSCSIDext, UserProcessParallelTask)
             break;
         }
 #if !ISCSI_DEXT_SCRATCH_DISK
-        if (!kMediumPresent) {
+        if (!mediumPresent || snapBlockCount == 0 || snapBlockSize == 0) {
             resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
             resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x02, 0x3A, 0x00);
             break;
         }
 #endif
         uint8_t cap[32] = {};
-        PutBE64(&cap[0], (uint64_t)kLUNBlockCount - 1);
-        PutBE32(&cap[8], kLUNBlockSize);
+        PutBE64(&cap[0], snapBlockCount - 1);
+        PutBE32(&cap[8], snapBlockSize);
         uint64_t n = avail < sizeof(cap) ? avail : sizeof(cap);
         if (buf && n) memcpy(buf, cap, (size_t)n);
         resp.fBytesTransferred = n;
@@ -1250,10 +1364,10 @@ IMPL(iSCSIDext, UserProcessParallelTask)
         uint32_t blocks = is16 ? GetBE32(&cdb[10])
                                : (uint32_t)((cdb[7] << 8) | cdb[8]);
 #if ISCSI_DEXT_SCRATCH_DISK
-        uint64_t offset = lba * kLUNBlockSize;
-        uint64_t length = (uint64_t)blocks * kLUNBlockSize;
+        uint64_t offset = lba * snapBlockSize;
+        uint64_t length = (uint64_t)blocks * snapBlockSize;
 
-        if (lba >= kLUNBlockCount || offset + length > kScratchBytes) {
+        if (lba >= snapBlockCount || (uint64_t)blocks > snapBlockCount - lba || offset + length > kScratchBytes) {
             resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
             resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x05, 0x21, 0x00); // LBA out of range
             break;
@@ -1265,42 +1379,40 @@ IMPL(iSCSIDext, UserProcessParallelTask)
         }
         resp.fBytesTransferred = length;
 #else
-        if (!kMediumPresent) {
+        if (!mediumPresent || snapBlockCount == 0 || snapBlockSize == 0) {
             resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
             resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x02, 0x3A, 0x00);
             break;
         }
-        if (lba >= kLUNBlockCount) {
+        if (lba >= snapBlockCount || (uint64_t)blocks > snapBlockCount - lba) {
             resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
             resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x05, 0x21, 0x00);
             break;
         }
-        if (ivars->arena == nullptr) {
-            // Nobody to service this. Parking it would cost the caller a full
-            // watchdog interval per request; a hardware error is immediate and
-            // honest. (Only reachable in the fixed-disk diagnostic build, where
-            // the device claims to be ready before the daemon connects.)
+        if (!hasArena) {
             resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
             resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x04, 0x08, 0x00); // LU comm failure
             break;
         }
-        uint64_t length = (uint64_t)blocks * kLUNBlockSize;
+        uint64_t length = (uint64_t)blocks * (uint64_t)snapBlockSize;
         if (length > avail) length = avail;
+        if (length > kISCSISlotPayloadBytes) length = kISCSISlotPayloadBytes;
+        if (isWrite && buf == nullptr && length > 0) {
+            // Never park an unmappable write: doing so would write stale/zero
+            // arena bytes onto the LUN. Fail cleanly before parking.
+            Log("WRITE with unmappable buffer: lba=%llu blocks=%u — failing task", lba, blocks);
+            resp.fCompletionStatus = kSCSITaskStatus_CHECK_CONDITION;
+            resp.fSenseLength = MakeSense(resp.fSenseBuffer, 0x04, 0x00, 0x00);
+            break;
+        }
         deferred = ParkTaskForDaemon(
             parallelRequest, completion,
             isWrite ? kISCSIDirectionWrite : kISCSIDirectionRead,
             (uint32_t)length, dataMD, buf, avail);
         if (!deferred) {
-            // No free slot: tell the initiator to retry rather than fail the I/O.
             Log("park refused: op=0x%02x lba=%llu blocks=%u (TASK_SET_FULL)",
                 op, lba, blocks);
             resp.fCompletionStatus = kSCSITaskStatus_TASK_SET_FULL;
-        }
-        if (deferred && buf == nullptr && isWrite && length > 0) {
-            // A write whose buffer could not be mapped would send GARBAGE from
-            // the recycled slot. This has never been observed; if it ever
-            // fires, fail the task instead of corrupting the LUN.
-            Log("WRITE with unmappable buffer: lba=%llu blocks=%u", lba, blocks);
         }
 #endif
         break;
@@ -1336,13 +1448,13 @@ IMPL(iSCSIDext, UserProcessParallelTask)
         // cache state (flush ioctl a no-op, post-flush write EIO'd in-kernel).
         if (!dbd) {
             uint8_t * bd = &mode[n];
-            uint64_t blocks = kLUNBlockCount;
+            uint64_t blocks = snapBlockCount;
             uint32_t nb = blocks > 0xFFFFFF ? 0xFFFFFF : (uint32_t)blocks;
             bd[0] = 0x00;                       // density
             bd[1] = (uint8_t)(nb >> 16); bd[2] = (uint8_t)(nb >> 8); bd[3] = (uint8_t)nb;
-            bd[5] = (uint8_t)(kLUNBlockSize >> 16);
-            bd[6] = (uint8_t)(kLUNBlockSize >> 8);
-            bd[7] = (uint8_t)kLUNBlockSize;
+            bd[5] = (uint8_t)(snapBlockSize >> 16);
+            bd[6] = (uint8_t)(snapBlockSize >> 8);
+            bd[7] = (uint8_t)snapBlockSize;
             mode[six ? 3 : 7] = 8;              // block descriptor length
             n += 8;
         }
@@ -1438,53 +1550,53 @@ iSCSIDext::ParkTaskForDaemon(SCSIUserParallelTask parallelRequest,
                              uint8_t * dataPtr,
                              uint64_t dataLen)
 {
-    if (ivars->arena == nullptr) {
-        Log("ParkTaskForDaemon: no arena (daemon never connected)");
-        return false;
-    }
-    for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
-        ParkedTask * t = &ivars->tasks[i];
-        // Claim before touching ANY field. While the slot is Parking nobody
-        // else — fetch, watchdog, abort — will read or write it, so the
-        // half-written state that let the watchdog steal a mid-park slot (and
-        // complete it with a stale tick and a nullptr completion) can't recur.
-        if (!SlotCAS(t, kSlotFree, kSlotParking)) continue;
-
-        uint8_t * slot = ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes);
-        if (direction == kISCSIDirectionWrite && dataPtr != nullptr && transferLength > 0) {
-            uint64_t n = transferLength;
-            if (n > dataLen) n = dataLen;
-            if (n > kISCSISlotPayloadBytes) n = kISCSISlotPayloadBytes;
-            memcpy(slot, dataPtr, (size_t)n);
+    if (ivars == nullptr || ivars->stateQueue == nullptr) return false;
+    __block bool parked = false;
+    ivars->stateQueue->DispatchSync(^{
+        if (ivars->arena == nullptr) {
+            Log("ParkTaskForDaemon: no arena (daemon never connected)");
+            return;
         }
+        for (uint32_t i = 0; i < kISCSIRequestSlotCount; i++) {
+            ParkedTask * t = &ivars->tasks[i];
+            if (SlotState(t) != kSlotFree) continue;
 
-        t->parkTick         = __atomic_load_n(&ivars->watchdogTick, __ATOMIC_RELAXED);
-        t->taskTag          = ++ivars->nextTaskTag;
-        t->completion       = completion;
-        if (completion != nullptr) completion->retain();
-        t->dataMD           = dataMD;   // ownership transfers to the slot
-        t->dataPtr          = dataPtr;
-        t->dataLen          = dataLen;
-        t->direction        = direction;
-        t->targetID         = parallelRequest.fTargetID;
-        t->controllerTaskID = parallelRequest.fControllerTaskIdentifier;
-        t->transferLength   = transferLength;
-        t->cdbLength        = parallelRequest.fCommandSize;
-        memcpy(t->cdb, parallelRequest.fCommandDescriptorBlock, 16);
-        SlotStore(t, kSlotParked);      // release: fields visible before state
-        CountUp(&ivars->cParked);
-        return true;
-    }
-    CountUp(&ivars->cParkFull);
-    return false;
+            uint8_t * slot = ivars->arena + ((uint64_t)i * kISCSISlotPayloadBytes);
+            if (direction == kISCSIDirectionWrite && dataPtr != nullptr && transferLength > 0) {
+                uint64_t n = transferLength;
+                if (n > dataLen) n = dataLen;
+                if (n > kISCSISlotPayloadBytes) n = kISCSISlotPayloadBytes;
+                memcpy(slot, dataPtr, (size_t)n);
+            }
+
+            t->parkTick         = __atomic_load_n(&ivars->watchdogTick, __ATOMIC_RELAXED);
+            t->taskTag          = __atomic_add_fetch(&ivars->nextTaskTag, 1ull, __ATOMIC_RELAXED);
+            t->completion       = completion;
+            if (completion != nullptr) completion->retain();
+            t->dataMD           = dataMD;   // ownership transfers to the slot
+            t->dataPtr          = dataPtr;
+            t->dataLen          = dataLen;
+            t->direction        = direction;
+            t->targetID         = parallelRequest.fTargetID;
+            t->controllerTaskID = parallelRequest.fControllerTaskIdentifier;
+            t->transferLength   = transferLength;
+            t->cdbLength        = parallelRequest.fCommandSize;
+            memcpy(t->cdb, parallelRequest.fCommandDescriptorBlock, 16);
+            SlotStore(t, kSlotParked);
+            CountUp(&ivars->cParked);
+            parked = true;
+            return;
+        }
+        CountUp(&ivars->cParkFull);
+    });
+    return parked;
 }
 
 kern_return_t
 IMPL(iSCSIDext, UserAbortTaskRequest)
 {
-    // Actually cancel the parked work rather than claiming success and leaving
-    // it outstanding — a lying TMF is how a "hung disk" turns permanent.
-    uint32_t n = AbortParkedTasksFor(theT, theL);
+    // Abort only the requested task (`theQ`) rather than all tasks on the target.
+    uint32_t n = AbortParkedTask(theT, theL, theQ);
     Log("UserAbortTaskRequest t=%llu l=%llu q=%llu -> aborted %u", theT, theL, theQ, n);
     *response = kSCSIServiceResponse_FUNCTION_COMPLETE;
     return kIOReturnSuccess;

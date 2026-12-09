@@ -20,7 +20,8 @@ public enum MountResourceURL {
     /// somewhere less obvious.
     public static func make(host: String, port: UInt16, target: String, lun: UInt64) -> URL? {
         let isIPv6 = isIPv6Literal(host)
-        guard !host.isEmpty, isIPv6 || !host.contains(where: { ":[]".contains($0) }) else {
+        guard !host.isEmpty, port > 0, !target.isEmpty, !target.contains("/"),
+              isIPv6 || !host.contains(where: { ":[]".contains($0) }) else {
             return nil
         }
         var components = URLComponents()
@@ -48,12 +49,18 @@ public enum MountResourceURL {
     /// into LUN 0, and a URL with no host into the prototype's local file —
     /// each one a volume that looks attached and is something else.
     public static func parse(_ url: URL) -> Destination? {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "iscsi" || scheme == "nvme" else { return nil }
         guard let host = url.host, !host.isEmpty else { return nil }
-        if host == "proto" { return .prototype }
-        // /<target>/<unit>: an IQN and LUN, or an NQN and namespace ID.
-        // Neither name contains a slash. The scheme is not consulted; the
-        // daemon tells the protocols apart by the name's prefix.
+        if let port = url.port, !(1 ... Int(UInt16.max)).contains(port) { return nil }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        // Only single-component paths (`iscsi://proto/setup-probe`, `iscsi://proto/lun0`)
+        // map to the local prototype store; a real target URL (`/<iqn>/<lun>`) on a host
+        // named `proto` resolves to `.daemon`.
+        if host == "proto", parts.count == 1 { return .prototype }
+        // /<target>/<unit>: an IQN and LUN, or an NQN and namespace ID.
+        // Neither name contains a slash. The daemon tells the protocols apart
+        // by the name's prefix.
         guard parts.count == 2, !parts[0].isEmpty,
               parts[1].allSatisfy(\.isASCII), let unit = UInt64(parts[1]) else { return nil }
         return .daemon(host: host, port: url.port ?? 3260, target: parts[0], unit: unit)

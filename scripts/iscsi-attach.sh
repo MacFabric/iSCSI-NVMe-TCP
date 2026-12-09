@@ -26,6 +26,16 @@ PORTAL="${1:?usage: iscsi-attach.sh <portal> <target-iqn> [lun]}"
 TARGET="${2:?usage: iscsi-attach.sh <portal> <target-iqn> [lun]}"
 LUN="${3:-0}"
 
+case "$PORTAL" in
+    ''|*[[:space:][:cntrl:]]*) echo "invalid portal: '$PORTAL'" >&2; exit 2 ;;
+esac
+case "$TARGET" in
+    ''|*/*|*[[:space:][:cntrl:]]*) echo "invalid target IQN: '$TARGET'" >&2; exit 2 ;;
+esac
+case "$LUN" in
+    ''|*[!0-9]*) echo "invalid LUN (must be a non-negative integer): '$LUN'" >&2; exit 2 ;;
+esac
+
 # An IPv6 portal is bracketed, as in a URL: [fe80::1%en0] or [fdbd::34]:3261.
 # The tag hashes it without the brackets, as the app does (MountpointTag); the
 # URL keeps them and escapes the zone separator. iscsi-detach.sh derives the
@@ -38,21 +48,47 @@ case "$PORTAL" in
 esac
 
 # Run as root (mount -F needs it), but hide the mount in the *invoking* user's
-# Caches, not root's.
+# Caches, not root's. Resolve the home directory without eval.
 REAL_USER="${SUDO_USER:-$(whoami)}"
-REAL_HOME=$(eval echo "~$REAL_USER")
+if [[ ! "$REAL_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "invalid username: '$REAL_USER'" >&2
+    exit 1
+fi
+REAL_HOME=$(dscl . -read "/Users/$REAL_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+if [ -z "$REAL_HOME" ] && [ "$REAL_USER" = "root" ]; then
+    REAL_HOME="/var/root"
+fi
+if [ -z "$REAL_HOME" ] || [ ! -d "$REAL_HOME" ] || [ -L "$REAL_HOME" ]; then
+    echo "could not safely resolve home directory for $REAL_USER" >&2
+    exit 1
+fi
 
 # One directory per target+LUN so several LUNs can be attached at once. The
 # name is a hash: an IQN contains characters that are awkward in a path, and
 # the directory is never meant to be read by a human anyway.
 TAG=$(printf '%s|%s|%s' "$TAG_PORTAL" "$TARGET" "$LUN" | shasum -a 256 | cut -c1-16)
-HIDDEN="$REAL_HOME/Library/Caches/me.herko.iSCSIInitiator/$TAG"
+CACHES_ROOT="$REAL_HOME/Library/Caches"
+CACHE_DIR="$CACHES_ROOT/me.herko.iSCSIInitiator"
+HIDDEN="$CACHE_DIR/$TAG"
 
-# Created under sudo, so hand both levels back to the user whose Caches this
-# is — otherwise root-owned directories accumulate in their home and ordinary
-# cleanup cannot remove them.
-mkdir -p "$HIDDEN"
-chown "$REAL_USER" "$(dirname "$HIDDEN")" "$HIDDEN" 2>/dev/null || true
+# Refuse symlink traversal at every path component under the user's home before
+# creating or mounting on the target directory. Create as REAL_USER so root
+# never chowns user-controlled paths.
+for p in "$REAL_HOME/Library" "$CACHES_ROOT" "$CACHE_DIR" "$HIDDEN"; do
+    if [ -L "$p" ]; then
+        echo "refusing symlink in mount path: $p" >&2
+        exit 1
+    fi
+done
+if [ "$(id -u)" -eq 0 ] && [ "$REAL_USER" != "root" ]; then
+    sudo -u "$REAL_USER" mkdir -p -- "$HIDDEN" || exit 1
+else
+    mkdir -p -- "$HIDDEN" || exit 1
+fi
+if [ -L "$CACHE_DIR" ] || [ -L "$HIDDEN" ] || [ ! -d "$HIDDEN" ]; then
+    echo "mount directory is not a safe directory: $HIDDEN" >&2
+    exit 1
+fi
 
 if /sbin/mount | grep -qF " $HIDDEN "; then
     echo "already attached at $HIDDEN"
@@ -67,7 +103,7 @@ else
 fi
 
 IMG="$HIDDEN/lun0.img"
-[ -f "$IMG" ] || { echo "no lun0.img at $IMG" >&2; exit 1; }
+[ -f "$IMG" ] && [ ! -L "$IMG" ] || { echo "no regular lun0.img at $IMG" >&2; exit 1; }
 echo "== LUN size: $(stat -f %z "$IMG") bytes"
 
 echo "== attaching with DiskImages"

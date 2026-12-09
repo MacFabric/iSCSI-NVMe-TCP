@@ -36,10 +36,13 @@ public enum LockedAPFSVolumes {
         for container in containers(onDisk: disk, apfsList: plist) {
             for volume in container["Volumes"] as? [[String: Any]] ?? [] {
                 guard volume["Locked"] as? Bool == true,
-                      let identifier = volume["DeviceIdentifier"] as? String else { continue }
+                      let identifier = volume["DeviceIdentifier"] as? String,
+                      identifier.range(of: #"^disk\d+s\d+$"#, options: .regularExpression) != nil
+                else { continue }
                 let name = (volume["Name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? identifier
-                locked.append(Volume(name: name, identifier: identifier,
-                                     uuid: volume["APFSVolumeUUID"] as? String))
+                let rawUUID = volume["APFSVolumeUUID"] as? String
+                let validUUID = rawUUID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
+                locked.append(Volume(name: name, identifier: identifier, uuid: validUUID))
             }
         }
         return locked

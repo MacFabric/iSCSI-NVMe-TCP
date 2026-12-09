@@ -121,18 +121,21 @@ public struct ReadAroundController: Sendable {
     /// whose cost no read-around unit changes.
     public mutating func observe(offset: UInt64, length: Int) {
         guard length > 0 else { return }
+        let (end, endOverflow) = offset.addingReportingOverflow(UInt64(length))
+        guard !endOverflow else { return }
         let chunk = UInt64(chunkBytes)
         let sector = UInt64(sectorBytes)
-        let end = offset &+ UInt64(length)
 
         // The chunks this read touches, and the sectors it touches in each.
         var touched: [(key: UInt64, first: Int, last: Int)] = []
         var co = (offset / chunk) * chunk
         while co < end {
             let s = max(offset, co)
-            let e = min(end, co &+ chunk)
+            let (chunkEnd, chunkEndOverflow) = co.addingReportingOverflow(chunk)
+            let e = chunkEndOverflow ? end : min(end, chunkEnd)
             touched.append((co, Int((s - co) / sector), Int((e - 1 - co) / sector)))
-            co &+= chunk
+            if chunkEndOverflow { break }
+            co = chunkEnd
         }
 
         for t in touched {

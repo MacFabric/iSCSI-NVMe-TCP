@@ -178,7 +178,9 @@ public struct AutoAttachRun: Sendable, Equatable {
 
     /// `scheme://portal/<iqn-or-nqn>/<lun-or-nsid>`; nil for any other mount.
     public static func mountedUnit(_ source: String) -> MountedUnit? {
-        guard let url = URL(string: source), url.scheme == "iscsi" || url.scheme == "nvme"
+        guard let url = URL(string: source),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "iscsi" || scheme == "nvme"
         else { return nil }
         let parts = url.path.split(separator: "/")
         guard parts.count == 2, let unit = UInt64(parts[1]) else { return nil }

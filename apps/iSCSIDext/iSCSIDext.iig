@@ -112,13 +112,21 @@ public:
     // All LOCALONLY: plain C++ calls from iSCSIUserClient, which lives in the
     // same dext process and reaches us through its provider.
 
+    // Claim/release single exclusive data-plane ownership (daemon) so a second
+    // user client (e.g., stats reader) cannot map the arena, unpublish the LUN,
+    // steal tasks, or forge completions.
+    virtual bool ClaimDataClient(IOUserClient * client) LOCALONLY;
+    virtual void ReleaseDataClient(IOUserClient * client) LOCALONLY;
+    virtual bool IsDataClient(IOUserClient * client) LOCALONLY;
+
     // Hands out the shared payload arena so the user client can vend it to the
     // daemon via CopyClientMemoryForType.
     virtual IOBufferMemoryDescriptor * CopyPayloadArena() LOCALONLY;
 
     // Daemon publishes/retracts LUN geometry. Until published, the dext answers
     // TEST UNIT READY / READ CAPACITY with NOT READY so the SCSI stack waits.
-    virtual void SetLUNGeometry(uint32_t blockSize, uint64_t blockCount) LOCALONLY;
+    // Returns false if geometry is invalid.
+    virtual bool SetLUNGeometry(uint32_t blockSize, uint64_t blockCount) LOCALONLY;
 
     // Fills `out` with kISCSIStatsScalarCount counters. Readable while the
     // device is wedged, when os_log cannot be relied on — see the selector's
@@ -151,8 +159,9 @@ public:
     // walks mounted volumes, e.g. Finder or `df`).
     virtual void AbortAllParkedTasks(const char * reason) LOCALONLY;
 
-    // Completes a single parked slot with a delivery failure.
-    virtual void FailParkedSlot(uint32_t index) LOCALONLY;
+    // Completes a single parked slot with a delivery failure. Returns true if
+    // the slot was actually active and failed by this call.
+    virtual bool FailParkedSlot(uint32_t index) LOCALONLY;
 
     // Runs forever on a private queue, failing tasks the daemon never answered.
     // This is the safety net that makes a wedged or dead daemon produce I/O
@@ -162,6 +171,9 @@ public:
 
     // Fails parked tasks matching a target (and LUN, when lun != ~0ull).
     virtual uint32_t AbortParkedTasksFor(uint64_t targetID, uint64_t lun) LOCALONLY;
+
+    // Fails a single parked task matching target, LUN, and controllerTaskID.
+    virtual uint32_t AbortParkedTask(uint64_t targetID, uint64_t lun, uint64_t controllerTaskID) LOCALONLY;
 
     // Daemon reports a task result; copies read payload back and completes it.
     virtual void CompleteTaskFromDaemonEx(uint64_t taskTag,

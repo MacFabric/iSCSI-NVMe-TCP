@@ -44,6 +44,11 @@
     <key>ProcessType</key>
     <string>Adaptive</string>
 
+    <!-- 0o077: ensure root-created files (including atomic write tempfiles
+         before chmod) are never world- or group-readable. -->
+    <key>Umask</key>
+    <integer>63</integer>
+
     <!-- Deliberately no RunAtLoad and no KeepAlive: the daemon is started on
          demand by a MachServices lookup and stays up on its own while it holds
          sessions. Booting it unconditionally would keep a root process running

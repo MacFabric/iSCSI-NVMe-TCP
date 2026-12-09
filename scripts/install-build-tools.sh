@@ -40,10 +40,10 @@ for tool in "${tools[@]}"; do
     case "$tool" in
     xcodegen)
         zip="$dest/xcodegen-$XCODEGEN_VERSION.zip"
-        curl -fsSL --retry 3 -o "$zip" \
+        curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
         echo "$XCODEGEN_SHA256  $zip" | shasum -a 256 -c - >/dev/null \
-            || { echo "xcodegen $XCODEGEN_VERSION does not match its pinned hash" >&2; exit 1; }
+            || { rm -f "$zip"; echo "xcodegen $XCODEGEN_VERSION does not match its pinned hash" >&2; exit 1; }
         rm -rf "$dest/xcodegen-$XCODEGEN_VERSION"
         unzip -q "$zip" -d "$dest/xcodegen-$XCODEGEN_VERSION"
         # Run from where it unpacked: xcodegen finds its setting presets
@@ -55,11 +55,18 @@ for tool in "${tools[@]}"; do
     create-dmg)
         dir="$dest/create-dmg"
         rm -rf "$dir"
-        git -c advice.detachedHead=false clone -q --depth 1 --branch "$CREATE_DMG_TAG" \
-            https://github.com/create-dmg/create-dmg "$dir"
-        got=$(git -C "$dir" rev-parse HEAD)
-        [ "$got" = "$CREATE_DMG_COMMIT" ] \
-            || { echo "create-dmg $CREATE_DMG_TAG is $got, pinned $CREATE_DMG_COMMIT" >&2; exit 1; }
+        mkdir -p "$dir"
+        git -C "$dir" init -q
+        git -C "$dir" fetch -q --depth 1 https://github.com/create-dmg/create-dmg "$CREATE_DMG_COMMIT" \
+            || { rm -rf "$dir"; echo "failed to fetch create-dmg $CREATE_DMG_COMMIT" >&2; exit 1; }
+        got=$(git -C "$dir" rev-parse FETCH_HEAD)
+        if [ "$got" != "$CREATE_DMG_COMMIT" ]; then
+            rm -rf "$dir"
+            echo "create-dmg $CREATE_DMG_TAG is $got, pinned $CREATE_DMG_COMMIT" >&2
+            exit 1
+        fi
+        git -C "$dir" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD \
+            || { rm -rf "$dir"; exit 1; }
         # The script finds its support/ directory beside itself.
         publish "$dir"
         ;;

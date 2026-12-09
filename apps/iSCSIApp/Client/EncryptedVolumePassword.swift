@@ -26,12 +26,16 @@ private let unlockLog = Logger(subsystem: "me.herko.iSCSIInitiator.app", categor
 /// unlocking is a convenience, never a reason for an attach to fail.
 enum EncryptedVolumePassword {
     static func saved(forVolumeUUID uuid: String) -> Data? {
+        // Untrusted disk metadata supplies `uuid`; require canonical UUID
+        // syntax before querying the user's login keychain.
+        guard UUID(uuidString: uuid) != nil else { return nil }
         // The file-based login keychain, where the prompt saves it: no
         // kSecUseDataProtectionKeychain.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrAccount as String: uuid,
             kSecAttrService as String: uuid,
+            kSecAttrDescription as String: "Encrypted Volume Password",
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecReturnData as String: true,
         ]
@@ -45,7 +49,7 @@ enum EncryptedVolumePassword {
             return nil
         default:
             // errSecAuthFailed / errSecUserCanceled: Deny in the access prompt.
-            unlockLog.notice("no saved password for volume \(uuid, privacy: .public): keychain status \(status)")
+            unlockLog.notice("no saved password for volume \(uuid, privacy: .private): keychain status \(status)")
             return nil
         }
     }

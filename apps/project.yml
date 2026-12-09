@@ -25,14 +25,14 @@ packages:
   # become a dependency of the local package, which the FSKit extension and
   # the daemon both link. An updater has no business inside a filesystem extension or a
   # root daemon.
-  # Exact, not `from:`: with no Package.resolved committed for the app, a
-  # range resolved to whatever 2.x was newest on the day of each release —
-  # code nobody had reviewed, built into a signed update with the Sparkle
-  # private key on the machine. 2.10.1 was the newest release, and what
-  # builds were resolving to, when this was pinned. Move it deliberately.
+  # Pinned by exact commit revision (Sparkle 2.10.1) rather than a tag, because
+  # tags are mutable upstream and this package carries sign_update, which runs
+  # with the Sparkle EdDSA private key during releases. Move deliberately and
+  # update the matching commit + sign_update SHA-256 in scripts/release.sh and
+  # .github/workflows/release.yml.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.10.1
+    revision: ab7d71291238df6e0492143b120c9b696a35f603
   # For `iscsictl`. The local package depends on it too, but an Xcode target can
   # link only a product of a package this project names. Exact for the reason
   # Sparkle is, and the version Package.resolved pins.
@@ -171,6 +171,11 @@ targets:
     settings:
       base:
         PRODUCT_NAME: iscsid
+        # Embed a reverse-DNS Info.plist section so iscsid signs with a stable
+        # identifier (me.herko.iSCSIInitiator.iscsid) rather than plain `iscsid`.
+        PRODUCT_BUNDLE_IDENTIFIER: me.herko.iSCSIInitiator.iscsid
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         # Required for notarization, and required of anything a hardened app
         # launches. release.sh asserts it on every Mach-O in the bundle.
         ENABLE_HARDENED_RUNTIME: YES
@@ -276,6 +281,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: me.herko.iSCSIInitiator.docktile
         INFOPLIST_FILE: DockTilePlugin/Info.plist
         WRAPPER_EXTENSION: docktileplugin
+        ENABLE_HARDENED_RUNTIME: YES
         SKIP_INSTALL: YES
 
   # ---- FSKit extension (Backend A): iSCSI-backed block-device file ----

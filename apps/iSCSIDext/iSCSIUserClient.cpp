@@ -18,13 +18,18 @@
 
 struct iSCSIUserClient_IVars
 {
-    iSCSIDext * controller; // our provider; owns the arena and the task table
-    // Whether THIS client ever published the LUN, i.e. whether it is the
-    // daemon rather than a bystander. Stop() used to tear the LUN down for any
-    // client that disconnected, so a read-only client (`iscsictl dext-stats`)
-    // would kill a live session merely by exiting.
+    iSCSIDext * controller; // our provider; owns the arena and the task table (accessed atomically)
+    // Whether THIS client holds exclusive data-plane ownership.
+    bool ownsDataPlane;
+    // Whether THIS client ever published the LUN.
     bool didPublish;
 };
+
+static inline iSCSIDext * LoadController(iSCSIUserClient_IVars * ivars)
+{
+    if (ivars == nullptr) return nullptr;
+    return __atomic_load_n(&ivars->controller, __ATOMIC_ACQUIRE);
+}
 
 bool iSCSIUserClient::init()
 {
@@ -45,32 +50,30 @@ IMPL(iSCSIUserClient, Start)
     kern_return_t ret = Start(provider, SUPERDISPATCH);
     if (ret != kIOReturnSuccess) return ret;
 
-    // The controller owns the payload arena and the outstanding-task table; we
-    // are just the daemon's doorway to it. Both objects live in this dext
-    // process, so these are plain in-process calls (LOCALONLY).
-    ivars->controller = OSDynamicCast(iSCSIDext, provider);
-    if (ivars->controller == nullptr) {
+    iSCSIDext * ctrl = OSDynamicCast(iSCSIDext, provider);
+    if (ctrl == nullptr) {
         Log("Start: provider is not iSCSIDext");
         return kIOReturnNoDevice;
     }
-    Log("Start: daemon connected");
+    __atomic_store_n(&ivars->controller, ctrl, __ATOMIC_RELEASE);
+    Log("Start: user client connected");
     return kIOReturnSuccess;
 }
 
 kern_return_t
 IMPL(iSCSIUserClient, Stop)
 {
-    Log("Stop: daemon disconnected");
-    // The daemon is the only thing that can complete parked tasks. If it goes
-    // away (crash, Ctrl-C, kill) they must be failed here — otherwise the SCSI
-    // stack waits on them forever and every mount on this device wedges, along
-    // with anything that enumerates mounted volumes.
-    // Only the client that published the LUN owns its lifetime. Without this
-    // check, any other client closing (a diagnostic read, say) would abort the
-    // daemon's in-flight tasks and yank the disk out from under a live mount.
-    if (ivars->controller != nullptr && ivars->didPublish) {
-        ivars->controller->AbortAllParkedTasks("daemon disconnected");
-        ivars->controller->SetLUNGeometry(0, 0); // back to NOT READY
+    Log("Stop: user client disconnected");
+    iSCSIDext * ctrl = __atomic_exchange_n(&ivars->controller, nullptr, __ATOMIC_ACQ_REL);
+    if (ctrl != nullptr) {
+        if (ivars->didPublish) {
+            ctrl->AbortAllParkedTasks("daemon disconnected");
+            ctrl->SetLUNGeometry(0, 0); // back to NOT READY
+        }
+        if (ivars->ownsDataPlane) {
+            ctrl->ReleaseDataClient(this);
+            ivars->ownsDataPlane = false;
+        }
     }
     return Stop(provider, SUPERDISPATCH);
 }
@@ -78,8 +81,16 @@ IMPL(iSCSIUserClient, Stop)
 kern_return_t
 IMPL(iSCSIUserClient, CopyClientMemoryForType)
 {
-    if (type == kISCSIUserClientSetRingBuffer && ivars->controller != nullptr) {
-        IOBufferMemoryDescriptor * arena = ivars->controller->CopyPayloadArena();
+    iSCSIDext * ctrl = LoadController(ivars);
+    if (type == kISCSIUserClientSetRingBuffer && ctrl != nullptr) {
+        if (!ivars->ownsDataPlane) {
+            if (!ctrl->ClaimDataClient(this)) {
+                Log("CopyClientMemoryForType refused: another data client owns the arena");
+                return kIOReturnExclusiveAccess;
+            }
+            ivars->ownsDataPlane = true;
+        }
+        IOBufferMemoryDescriptor * arena = ctrl->CopyPayloadArena();
         if (arena == nullptr) return kIOReturnNoMemory;
         *memory = arena; // already retained for the caller
         return kIOReturnSuccess;
@@ -97,34 +108,53 @@ iSCSIUserClient::ExternalMethod(
     OSObject * target,
     void * reference)
 {
-    if (ivars->controller == nullptr) {
-        return super::ExternalMethod(selector, arguments, dispatch, target, reference);
+    iSCSIDext * ctrl = LoadController(ivars);
+    if (ctrl == nullptr) {
+        return kIOReturnNotAttached;
+    }
+
+    // Read-only stats are safe for any authorized client (e.g. dext-stats).
+    if (selector == kISCSIUserClientGetStats) {
+        if (arguments->scalarOutputCount < kISCSIStatsScalarCount) {
+            return kIOReturnBadArgument;
+        }
+        uint64_t stats[kISCSIStatsScalarCount] = {};
+        ctrl->CopyStats(stats, kISCSIStatsScalarCount);
+        for (uint32_t i = 0; i < kISCSIStatsScalarCount; i++) {
+            arguments->scalarOutput[i] = stats[i];
+        }
+        arguments->scalarOutputCount = kISCSIStatsScalarCount;
+        return kIOReturnSuccess;
+    }
+
+    // All mutating / data-plane selectors require exclusive data-plane ownership.
+    if (!ivars->ownsDataPlane) {
+        if (!ctrl->ClaimDataClient(this)) {
+            Log("ExternalMethod(%llu) refused: not the exclusive data client", selector);
+            return kIOReturnExclusiveAccess;
+        }
+        ivars->ownsDataPlane = true;
+    }
+    if (!ctrl->IsDataClient(this)) {
+        return kIOReturnExclusiveAccess;
     }
 
     switch (selector) {
         case kISCSIUserClientPublishLUN: {
             if (arguments->scalarInputCount < 2) return kIOReturnBadArgument;
-            ivars->didPublish = true; // this client is the daemon; it owns the LUN
-            ivars->controller->SetLUNGeometry(
-                (uint32_t)arguments->scalarInput[0], arguments->scalarInput[1]);
+            if (!ctrl->SetLUNGeometry((uint32_t)arguments->scalarInput[0],
+                                      arguments->scalarInput[1])) {
+                return kIOReturnBadArgument;
+            }
+            ivars->didPublish = true;
             return kIOReturnSuccess;
         }
         case kISCSIUserClientUnpublishLUN:
-            ivars->controller->SetLUNGeometry(0, 0);
+            if (!ivars->didPublish) return kIOReturnNotPermitted;
+            ctrl->AbortAllParkedTasks("LUN unpublished");
+            ctrl->SetLUNGeometry(0, 0);
+            ivars->didPublish = false;
             return kIOReturnSuccess;
-
-        case kISCSIUserClientGetStats: {
-            if (arguments->scalarOutputCount < kISCSIStatsScalarCount) {
-                return kIOReturnBadArgument;
-            }
-            uint64_t stats[kISCSIStatsScalarCount] = {};
-            ivars->controller->CopyStats(stats, kISCSIStatsScalarCount);
-            for (uint32_t i = 0; i < kISCSIStatsScalarCount; i++) {
-                arguments->scalarOutput[i] = stats[i];
-            }
-            arguments->scalarOutputCount = kISCSIStatsScalarCount;
-            return kIOReturnSuccess;
-        }
 
         case kISCSIUserClientFetchTask: {
             if (arguments->scalarOutputCount < kISCSIFetchScalarCount) {
@@ -132,9 +162,9 @@ iSCSIUserClient::ExternalMethod(
             }
             uint64_t tag = 0, cdbLow = 0, cdbHigh = 0;
             uint32_t slot = 0, tgt = 0, lun = 0, dir = 0, len = 0, cdbLen = 0;
-            if (!ivars->controller->FetchPendingTask(&tag, &slot, &tgt, &lun,
-                                                     &dir, &len, &cdbLow,
-                                                     &cdbHigh, &cdbLen)) {
+            if (!ctrl->FetchPendingTask(&tag, &slot, &tgt, &lun,
+                                        &dir, &len, &cdbLow,
+                                        &cdbHigh, &cdbLen)) {
                 tag = 0; // idle
             }
             arguments->scalarOutput[kISCSIFetchTaskTag]        = tag;
@@ -154,7 +184,7 @@ iSCSIUserClient::ExternalMethod(
             if (arguments->scalarInputCount < kISCSICompleteScalarCount) {
                 return kIOReturnBadArgument;
             }
-            ivars->controller->CompleteTaskFromDaemonEx(
+            ctrl->CompleteTaskFromDaemonEx(
                 arguments->scalarInput[kISCSICompleteTaskTag],
                 (uint32_t)arguments->scalarInput[kISCSICompleteSCSIStatus],
                 (uint32_t)arguments->scalarInput[kISCSICompleteDataLength],
@@ -162,8 +192,6 @@ iSCSIUserClient::ExternalMethod(
             return kIOReturnSuccess;
         }
         case kISCSIUserClientTeardownNub:
-            // Reboot-free upgrade path: drop the IOUserResources nub so the
-            // system re-matches a replacement dext without a reboot.
             Log("TeardownNub");
             return kIOReturnSuccess;
         default:

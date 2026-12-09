@@ -499,7 +499,7 @@ struct TargetEditor: View {
     private func unitTitle(_ unit: LUNInfo) -> String {
         let number = "\(isNVMe ? String(localized: "Namespace") : "LUN") \(unit.lun)"
         guard let bytes = unit.byteCount else { return number }
-        return number + " — " + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        return number + " — " + ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
     }
 
     private var unitsHelp: String {
@@ -562,6 +562,8 @@ struct TargetEditor: View {
         // NVMe records carry no CHAP at all — nilled, not merely hidden, so a
         // record flipped from iSCSI does not keep a user the daemon would
         // then find no secret for.
+        let trimmedChapUser = chapUser.trimmingCharacters(in: .whitespaces)
+        let trimmedMutualChapUser = mutualChapUser.trimmingCharacters(in: .whitespaces)
         let record = TargetRecord(
             id: existing?.id ?? UUID().uuidString,
             displayName: displayName.trimmingCharacters(in: .whitespaces),
@@ -569,8 +571,8 @@ struct TargetEditor: View {
             port: UInt16(port) ?? LastPortal.defaultPort(nvme: isNVMe),
             targetIQN: targetIQN.trimmingCharacters(in: .whitespaces),
             lun: UInt64(lun) ?? (isNVMe ? 1 : 0),
-            chapUser: (isNVMe || chapUser.isEmpty) ? nil : chapUser,
-            mutualChapUser: (isNVMe || mutualChapUser.isEmpty) ? nil : mutualChapUser,
+            chapUser: (isNVMe || trimmedChapUser.isEmpty) ? nil : trimmedChapUser,
+            mutualChapUser: (isNVMe || trimmedMutualChapUser.isEmpty) ? nil : trimmedMutualChapUser,
             autoAttach: autoAttach,
             flushIntervalSeconds: flushInterval,
             networkInterface: networkInterface,

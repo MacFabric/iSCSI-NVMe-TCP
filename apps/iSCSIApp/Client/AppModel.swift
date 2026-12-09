@@ -659,21 +659,27 @@ final class AppModel: ObservableObject {
             // later silently resurrects a removed credential. The stored
             // record's user, not the one sent: saved from a server, a record
             // sent with none comes back with the server's, and the secret
-            // the daemon copied with it must stay.
+            // the daemon copied with it must stay. Propagate delete refusals
+            // rather than silently swallowing them.
             if let secret, !secret.isEmpty {
                 try await DaemonConnection.setCHAPSecret(targetID: stored.id, secret: secret)
             } else if stored.chapUser == nil {
-                try? await DaemonConnection.deleteCHAPSecret(targetID: stored.id)
+                try await DaemonConnection.deleteCHAPSecret(targetID: stored.id)
             }
             if let mutualSecret, !mutualSecret.isEmpty {
                 try await DaemonConnection.setMutualCHAPSecret(targetID: stored.id,
                                                                secret: mutualSecret)
             } else if target.mutualChapUser == nil {
-                try? await DaemonConnection.deleteMutualCHAPSecret(targetID: stored.id)
+                try await DaemonConnection.deleteMutualCHAPSecret(targetID: stored.id)
             }
             try await readTargetList()
             await syncLoginItem(savedIsMarked: stored.autoAttach)
         } catch {
+            // Refresh target list even on partial failure (e.g. saveTarget
+            // succeeded before setCHAPSecret failed) so UI matches daemon state.
+            if let refreshed = try? await DaemonConnection.listTargets() {
+                targets = refreshed
+            }
             present(error, doing: String(localized: "Saving “\(target.displayName)”"))
         }
     }

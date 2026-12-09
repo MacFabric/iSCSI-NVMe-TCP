@@ -7,20 +7,53 @@ import iSCSIKit
 
 /// A secret from a file or the environment — never from `argv`, which
 /// `ps -axww` publishes to every local user (and shell history keeps).
-/// Trailing whitespace is stripped so `echo secret > file` does the obvious
-/// thing.
+/// Trailing newlines are stripped so `echo secret > file` does the obvious
+/// thing without altering leading whitespace.
 func readSecret(file: String?, env: String, label: String) throws -> String {
     if let file {
-        guard let contents = try? String(contentsOfFile: file, encoding: .utf8) else {
+        let fd = open(file, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
             throw ValidationError("cannot read the \(label) from \(file)")
         }
-        return contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0, st.st_size <= 4096 else {
+            throw ValidationError("\(file) must be a regular file of at most 4096 bytes")
+        }
+        if (st.st_mode & 0o077) != 0 {
+            FileHandle.standardError.write(Data(
+                "warning: \(label) file \(file) is accessible to group or other users (recommend chmod 600)\n".utf8))
+        }
+        var buf = Data(count: Int(st.st_size))
+        if st.st_size > 0 {
+            let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, Int(st.st_size)) }
+            guard n == Int(st.st_size) else {
+                throw ValidationError("cannot read the \(label) from \(file)")
+            }
+        }
+        guard var contents = String(data: buf, encoding: .utf8) else {
+            throw ValidationError("cannot decode the \(label) from \(file) as UTF-8")
+        }
+        while contents.last == "\n" || contents.last == "\r" {
+            contents.removeLast()
+        }
+        return contents
     }
     if let value = ProcessInfo.processInfo.environment[env], !value.isEmpty {
         return value
     }
     let flag = label.contains("mutual") ? "--mutual-secret-file" : "--chap-secret-file"
     throw ValidationError("no \(label): pass \(flag) or set $\(env)")
+}
+
+/// Overflow-safe capacity in bytes from target-supplied geometry.
+func safeCapacityBytes(blockSize: Int, blockCount: UInt64) throws -> UInt64 {
+    guard blockSize > 0 else { throw ValidationError("target reported invalid block size \(blockSize)") }
+    let (bytes, overflow) = UInt64(blockSize).multipliedReportingOverflow(by: blockCount)
+    guard !overflow else { throw ValidationError("target capacity overflows 64 bits") }
+    return bytes
 }
 
 // iscsictl — control CLI: protocol operations run directly against a target
@@ -296,6 +329,12 @@ struct Verify: AsyncParsableCommand {
         print("  InitialR2T=\(result.parameters.initialR2T) ImmediateData=\(result.parameters.immediateData)")
         print("  MaxBurst=\(result.parameters.maxBurstLength) FirstBurst=\(result.parameters.firstBurstLength)")
 
+        guard lun <= 16_383 else {
+            throw ValidationError("--lun must be in 0...16383 (SAM single-level LUN addressing)")
+        }
+        guard blocks > 0 else {
+            throw ValidationError("--blocks must be positive")
+        }
         let lunAddress = lun << 48
 
         let inquiry = try await connection.execute(SCSITask(
@@ -323,10 +362,15 @@ struct Verify: AsyncParsableCommand {
         }
         let (blockSizeInt, blockCount) = try ISCSIBlockDevice
             .geometry(fromReadCapacity16: capacity.data)
+        let capacityBytes = try safeCapacityBytes(blockSize: blockSizeInt, blockCount: blockCount)
         let blockSize = UInt32(blockSizeInt)
-        print("  CAPACITY: \(blockCount) blocks × \(blockSize) bytes = \(blockCount * UInt64(blockSize) / 1_048_576) MiB")
+        print("  CAPACITY: \(blockCount) blocks × \(blockSize) bytes = \(capacityBytes / 1_048_576) MiB")
 
-        let byteCount = Int(blocks) * Int(blockSize)
+        let (byteCountU64, byteOverflow) = UInt64(blocks).multipliedReportingOverflow(by: UInt64(blockSize))
+        guard !byteOverflow, byteCountU64 <= UInt64(UInt32.max), byteCountU64 <= UInt64(Int.max) else {
+            throw ValidationError("--blocks \(blocks) × \(blockSize) bytes exceeds supported transfer size")
+        }
+        let byteCount = Int(byteCountU64)
         func readBlocks() async throws {
             let readback = try await connection.executeChecked(SCSITask(
                 lun: lunAddress, cdb: CDB.read16(lba: lba, blocks: blocks), direction: .read(expectedLength: UInt32(byteCount))
@@ -417,33 +461,43 @@ struct WriteBench: AsyncParsableCommand {
             chap: try options.credentials(),
             trace: options.authTrace
         )
+        guard chunk > 0, megabytes > 0, offsetMB >= 0 else {
+            throw ValidationError("--chunk and --megabytes must be positive, and --offset-mb non-negative")
+        }
+        let effectiveMaxTransfer = maxTransfer ?? chunk
+        guard effectiveMaxTransfer > 0 else {
+            throw ValidationError("--max-transfer must be positive")
+        }
         config.desired.offerDigests = true
         let session = options.session(config)
         let login = try await session.activate()
         let device = ISCSIBlockDevice(
             session: session, lun: lun,
-            maxTransferBytes: maxTransfer ?? chunk, writeThrough: fua
+            maxTransferBytes: effectiveMaxTransfer, writeThrough: fua
         )
         let (blockSize, blockCount) = try await device.readCapacity()
-        let capacity = UInt64(blockSize) * blockCount
+        let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
         let params = login.parameters
         // The negotiated burst sizes decide how many round trips a write costs,
         // so print them: comparing two runs without them is comparing nothing.
         print("capacity \(capacity / 1_048_576) MiB, blockSize \(blockSize), "
-              + "chunk \(chunk), maxTransfer \(maxTransfer ?? chunk), "
-              + "commands/request \(max(1, chunk / (maxTransfer ?? chunk))), fua \(fua)")
+              + "chunk \(chunk), maxTransfer \(effectiveMaxTransfer), "
+              + "commands/request \(max(1, chunk / effectiveMaxTransfer)), fua \(fua)")
         print("negotiated: FirstBurst=\(params.firstBurstLength) MaxBurst=\(params.maxBurstLength) "
             + "ImmediateData=\(params.immediateData) InitialR2T=\(params.initialR2T) "
             + "HeaderDigest=\(params.headerDigest) DataDigest=\(params.dataDigest)")
 
         let payload = Data((0 ..< chunk).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
-        var offset = UInt64(offsetMB) * 1_048_576
-        offset -= offset % UInt64(blockSize)
-        var remaining = megabytes * 1_048_576
+        let (rawOffset, offOverflow) = UInt64(offsetMB).multipliedReportingOverflow(by: 1_048_576)
+        guard !offOverflow else { throw ValidationError("--offset-mb overflows 64 bits") }
+        var offset = rawOffset - (rawOffset % UInt64(blockSize))
+        let (totalBytes, remOverflow) = megabytes.multipliedReportingOverflow(by: 1_048_576)
+        guard !remOverflow else { throw ValidationError("--megabytes overflows") }
+        var remaining = totalBytes
         let start = Date()
         var moved = 0
         while remaining > 0, offset < capacity {
-            var n = min(chunk, remaining, Int(capacity - offset))
+            var n = min(chunk, remaining, Int(min(capacity - offset, UInt64(Int.max))))
             n -= n % blockSize
             guard n > 0 else { break }
             try await device.write(offset: offset, data: payload.prefix(n))
@@ -506,6 +560,9 @@ struct ReadBench: AsyncParsableCommand {
         guard queueDepth >= 1 else {
             throw ValidationError("--queue-depth must be at least 1")
         }
+        guard chunk > 0, maxTransfer > 0, megabytes > 0, offsetMB >= 0 else {
+            throw ValidationError("--chunk, --max-transfer and --megabytes must be positive, and --offset-mb non-negative")
+        }
         var config = LoginConfig(
             initiatorName: options.initiator,
             sessionType: .normal,
@@ -518,21 +575,27 @@ struct ReadBench: AsyncParsableCommand {
         try await session.activate()
         let device = ISCSIBlockDevice(session: session, lun: lun, maxTransferBytes: maxTransfer)
         let (blockSize, blockCount) = try await device.readCapacity()
-        let capacity = UInt64(blockSize) * blockCount
+        let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
         print("capacity \(capacity / 1_048_576) MiB, blockSize \(blockSize), "
               + "chunk \(chunk), maxTransfer \(maxTransfer), queueDepth \(queueDepth)")
 
-        var offset = UInt64(offsetMB) * 1_048_576
+        let (rawOffset, offOverflow) = UInt64(offsetMB).multipliedReportingOverflow(by: 1_048_576)
+        guard !offOverflow else { throw ValidationError("--offset-mb overflows 64 bits") }
+        var offset = rawOffset
         // Align to a block boundary; the device rejects unaligned requests.
         offset -= offset % UInt64(blockSize)
 
         // Plan the whole run first, so the timed section contains nothing but
         // I/O and the two queue depths are compared over identical work.
         var plan: [(offset: UInt64, length: Int)] = []
-        var remaining = megabytes * 1_048_576
+        let (totalBytes, remOverflow) = megabytes.multipliedReportingOverflow(by: 1_048_576)
+        guard !remOverflow else { throw ValidationError("--megabytes overflows") }
+        var remaining = totalBytes
         while remaining > 0, offset < capacity {
-            let n = min(chunk, remaining, Int(capacity - offset))
-            plan.append((offset, n - (n % blockSize)))
+            var n = min(chunk, remaining, Int(min(capacity - offset, UInt64(Int.max))))
+            n -= n % blockSize
+            guard n > 0 else { break }
+            plan.append((offset, n))
             offset += UInt64(n)
             remaining -= n
         }
@@ -615,6 +678,12 @@ struct Wipe: AsyncParsableCommand {
         )
         let (connection, _) = try await options.login(config)
 
+        guard lun <= 16_383 else {
+            throw ValidationError("--lun must be in 0...16383 (SAM single-level LUN addressing)")
+        }
+        guard headMiB >= 0, tailMiB >= 0 else {
+            throw ValidationError("--head-mib and --tail-mib must be non-negative")
+        }
         let lunAddress = lun << 48
 
         // A fresh I_T nexus answers its first non-INQUIRY command with UNIT
@@ -659,9 +728,13 @@ struct Wipe: AsyncParsableCommand {
             print("  zeroed \(label): LBA \(range.lowerBound) ..< \(range.upperBound)")
         }
 
-        let headBlocks = min(blockCount, UInt64((headMiB * 1_048_576) / blockSize))
+        let (headBytes, headOverflow) = UInt64(headMiB).multipliedReportingOverflow(by: 1_048_576)
+        guard !headOverflow else { throw ValidationError("--head-mib overflows 64 bits") }
+        let headBlocks = min(blockCount, headBytes / UInt64(blockSize))
         try await zero(range: 0 ..< headBlocks, label: "head")
-        let tailBlocks = min(blockCount, UInt64((tailMiB * 1_048_576) / blockSize))
+        let (tailBytes, tailOverflow) = UInt64(tailMiB).multipliedReportingOverflow(by: 1_048_576)
+        guard !tailOverflow else { throw ValidationError("--tail-mib overflows 64 bits") }
+        let tailBlocks = min(blockCount, tailBytes / UInt64(blockSize))
         if tailBlocks > 0 && blockCount > headBlocks {
             let start = max(headBlocks, blockCount - tailBlocks)
             try await zero(range: start ..< blockCount, label: "tail")

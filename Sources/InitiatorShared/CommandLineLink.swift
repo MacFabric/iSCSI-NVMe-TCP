@@ -27,9 +27,12 @@ public enum CommandLineLink: Sendable, Equatable {
     ///   - exists: `lstat` found something, which a dangling link counts as.
     ///   - destination: where it points; nil when it is not a link.
     ///   - tool: the tool in this copy of the app.
-    public static func decide(exists: Bool, destination: String?, tool: String) -> CommandLineLink {
+    ///   - installedMatchesTool: true when the path is a root-owned regular
+    ///     file whose contents match `tool` (the hardened install mode).
+    public static func decide(exists: Bool, destination: String?, tool: String,
+                              installedMatchesTool: Bool = false) -> CommandLineLink {
         guard exists else { return .absent }
-        guard let destination else { return .notALink }
+        guard let destination else { return installedMatchesTool ? .ours : .notALink }
         return destination == tool ? .ours : .otherLink(destination)
     }
 }

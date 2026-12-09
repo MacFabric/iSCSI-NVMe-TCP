@@ -125,13 +125,23 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/badges"
+          for f in tests.json coverage.json; do
+            if [ ! -f "$f" ] || [ -L "$f" ]; then
+              echo "::error::expected regular file $f in badges artifact"
+              exit 1
+            fi
+          done
           git init -q -b badges
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
+          git add -- tests.json coverage.json
           git commit -q -m "Badges for $SHA" -m "Published by .github/workflows/ci.yml."
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" \
-            badges:refs/heads/badges
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="Authorization: basic ${AUTH}" \
+            git push -qf "https://github.com/${REPO}.git" \
+              badges:refs/heads/badges
           echo "pushed $(git ls-files | tr '\n' ' ')to refs/heads/badges"
 
   hygiene:

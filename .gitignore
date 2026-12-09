@@ -15,6 +15,13 @@ apps/build/
 apps/*.xcodeproj/project.xcworkspace/
 apps/*.xcodeproj/xcuserdata/
 *.p8
+*.p12
+*.pfx
+*.pem
+*.key
+sparkle_ed_key
+.env
+.env.*
 # iscsictl takes CHAP secrets from files rather than argv, so debugging a login
 # leaves them in the working tree. Untracked is not the same as un-committable.
 .secret
@@ -27,9 +34,10 @@ build/
 # py_compile leaves these behind
 __pycache__/
 
-# Claude Code's per-checkout state (worktrees, local settings). Untracked, and
-# release.sh --publish refuses a dirty tree, which untracked files count toward.
+# Local agent/editor state. Untracked, and release.sh --publish refuses a dirty
+# tree, which untracked files count toward.
 .claude/
+.crush/
 
 # An instrumented binary run outside `swift test` (a `swift run iscsictl` after
 # a coverage build, say) drops its raw profile in the working directory rather

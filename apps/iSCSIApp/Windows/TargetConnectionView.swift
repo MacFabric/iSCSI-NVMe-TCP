@@ -52,7 +52,7 @@ struct TargetConnectionView: View {
                 if let count = session.blockCount { row(String(localized: "Blocks"), String(count)) }
                 if let bytes = session.byteCount {
                     row(String(localized: "Capacity"), ByteCountFormatter.string(
-                        fromByteCount: Int64(bytes), countStyle: .file))
+                        fromByteCount: Int64(clamping: bytes), countStyle: .file))
                 }
             }
 

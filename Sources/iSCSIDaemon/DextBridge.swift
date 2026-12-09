@@ -63,7 +63,8 @@ enum StatsScalar {
     static let inflight = 8        // slots currently Parked or Fetched
     static let zombies = 9
     static let watchdogTick = 10   // bumps every 2s while the watchdog runs
-    static let count = 11
+    static let truncated = 11      // transfers shortened to one physical segment
+    static let count = 12
 }
 
 /// One sample of the dext's task counters.
@@ -79,6 +80,7 @@ public struct DextStats: Sendable {
     public let inflight: UInt64
     public let zombies: UInt64
     public let watchdogTick: UInt64
+    public let truncated: UInt64
 }
 
 /// Scalar output order for `kISCSIUserClientFetchTask`.
@@ -230,11 +232,14 @@ private func fixedSense(key: UInt8, asc: UInt8, ascq: UInt8) -> [UInt8] {
 }
 
 /// Bytes to move for a task: what the CDB asks for, never more than the
-/// dext's own transfer length or one slot window.
-private func transferBytes(blocks: UInt32, requested: Int, blockSize: Int) -> Int {
-    let byCDB = Int(blocks) * blockSize
+/// dext's own transfer length or one slot window. Returns nil on overflow.
+private func transferBytes(blocks: UInt32, requested: Int, blockSize: Int) -> (byCDB: Int, length: Int)? {
+    guard blockSize > 0 else { return nil }
+    let (raw, overflow) = UInt64(blocks).multipliedReportingOverflow(by: UInt64(blockSize))
+    guard !overflow, raw <= UInt64(Int.max) else { return nil }
+    let byCDB = Int(raw)
     let bounded = requested > 0 ? min(byCDB, requested) : byCDB
-    return min(bounded, slotPayloadBytes)
+    return (byCDB, min(bounded, slotPayloadBytes))
 }
 
 // MARK: - Connection ownership
@@ -359,7 +364,8 @@ private final class DextLink: @unchecked Sendable {
             zombieExpired: out[StatsScalar.zombieExpired],
             inflight: out[StatsScalar.inflight],
             zombies: out[StatsScalar.zombies],
-            watchdogTick: out[StatsScalar.watchdogTick]
+            watchdogTick: out[StatsScalar.watchdogTick],
+            truncated: out[StatsScalar.truncated]
         )
     }
 
@@ -426,30 +432,37 @@ private final class DextLink: @unchecked Sendable {
         }
     }
 
-    /// Base of a task's payload window inside the mapped arena, bounds-checked.
-    /// Nil once closed: the arena is unmapped and the pointer would dangle.
-    func payload(slot: UInt64) -> UnsafeMutableRawPointer? {
+    /// Access a task's payload window inside the mapped arena while holding
+    /// `activeCalls` so `close()` cannot unmap the arena underneath the caller.
+    func withPayload<T>(slot: UInt64, _ body: (UnsafeMutableRawPointer) -> T) -> T? {
         gate.lock()
-        let open = isOpen
-        gate.unlock()
-        guard open else { return nil }
-        guard slot < UInt64(Int.max / slotPayloadBytes) else { return nil }
+        guard isOpen else { gate.unlock(); return nil }
+        guard slot < UInt64(Int.max / slotPayloadBytes) else { gate.unlock(); return nil }
         let offset = dataRegionOffset + Int(slot) * slotPayloadBytes
-        guard offset >= 0, offset + slotPayloadBytes <= arenaSize else { return nil }
-        return arena.advanced(by: offset)
+        guard offset >= 0, offset + slotPayloadBytes <= arenaSize else { gate.unlock(); return nil }
+        activeCalls += 1
+        gate.unlock()
+        defer {
+            gate.lock()
+            activeCalls -= 1
+            if activeCalls == 0 { gate.broadcast() }
+            gate.unlock()
+        }
+        return body(arena.advanced(by: offset))
     }
 
     /// Stage fixed-format sense in a task's slot; returns the sense length to
-    /// report (0 when the slot is out of bounds).
+    /// report (0 when the slot is out of bounds or closed).
     func stageSense(slot: UInt64, key: UInt8, asc: UInt8, ascq: UInt8) -> Int {
-        guard let payload = payload(slot: slot) else { return 0 }
         let sense = fixedSense(key: key, asc: asc, ascq: ascq)
-        sense.withUnsafeBytes { raw in
-            if let src = raw.baseAddress {
-                payload.copyMemory(from: src, byteCount: sense.count)
+        return withPayload(slot: slot) { payload in
+            sense.withUnsafeBytes { raw in
+                if let src = raw.baseAddress {
+                    payload.copyMemory(from: src, byteCount: sense.count)
+                }
             }
-        }
-        return sense.count
+            return sense.count
+        } ?? 0
     }
 }
 
@@ -597,7 +610,8 @@ private func taskRange(_ task: FetchedTask, blockSize: Int) -> Range<UInt64>? {
         guard blockSize > 0 else { return nil }
         let sixteen = task.opcode == SCSIOpcode.read16 || task.opcode == SCSIOpcode.write16
         let (lba, blocks) = cdbRange(cdb: task.cdb, sixteenByte: sixteen)
-        return lba ..< lba + UInt64(max(1, blocks))
+        let (upper, overflow) = lba.addingReportingOverflow(UInt64(max(1, blocks)))
+        return lba ..< (overflow ? UInt64.max : upper)
     case SCSIOpcode.synchronizeCache10, SCSIOpcode.synchronizeCache16:
         return 0 ..< UInt64.max
     default:
@@ -776,14 +790,13 @@ private func serviceRead(_ task: FetchedTask,
                     asc: SenseCode.ascNotReady, ascq: 0x00)
         return
     }
-    guard let payload = link.payload(slot: task.slotIndex) else {
-        postFailure(link, table, task: task, key: SenseCode.mediumError,
+    let (lba, blocks) = cdbRange(cdb: task.cdb, sixteenByte: task.opcode == SCSIOpcode.read16)
+    guard let sizes = transferBytes(blocks: blocks, requested: task.transferLength, blockSize: blockSize) else {
+        postFailure(link, table, task: task, key: SenseCode.illegalRequest,
                     asc: SenseCode.ascLBAOutOfRange, ascq: 0x00)
         return
     }
-    let (lba, blocks) = cdbRange(cdb: task.cdb, sixteenByte: task.opcode == SCSIOpcode.read16)
-    let byCDB = Int(blocks) * blockSize
-    let length = transferBytes(blocks: blocks, requested: task.transferLength, blockSize: blockSize)
+    let (byCDB, length) = sizes
     if length < byCDB {
         // Same single-segment truncation hazard as writes: a short read would
         // return a partial buffer the kernel treats as complete.
@@ -796,18 +809,32 @@ private func serviceRead(_ task: FetchedTask,
         postCompletion(link, table, tag: task.taskTag, status: SAMStatus.good, dataLength: 0)
         return
     }
+    let (byteOffset, offOverflow) = lba.multipliedReportingOverflow(by: UInt64(blockSize))
+    guard !offOverflow else {
+        postFailure(link, table, task: task, key: SenseCode.illegalRequest,
+                    asc: SenseCode.ascLBAOutOfRange, ascq: 0x00)
+        return
+    }
 
-    let data = try await core.read(handle, offset: lba * UInt64(blockSize), length: length)
+    let data = try await core.read(handle, offset: byteOffset, length: length)
     if traceTasks {
         dextLog("R lba=\(lba) len=\(length) got=\(data.count) crc=\(String(format: "%08x", CRC32C.checksum(data))) tag=\(task.taskTag)")
     }
     let copied = min(data.count, length)
-    if copied > 0 {
-        data.withUnsafeBytes { raw in
-            if let src = raw.baseAddress {
-                payload.copyMemory(from: src, byteCount: copied)
+    let wrote: Bool = link.withPayload(slot: task.slotIndex) { payload in
+        if copied > 0 {
+            data.withUnsafeBytes { raw in
+                if let src = raw.baseAddress {
+                    payload.copyMemory(from: src, byteCount: copied)
+                }
             }
         }
+        return true
+    } ?? false
+    guard wrote else {
+        postFailure(link, table, task: task, key: SenseCode.mediumError,
+                    asc: SenseCode.ascLBAOutOfRange, ascq: 0x00)
+        return
     }
     postCompletion(link, table, tag: task.taskTag, status: SAMStatus.good, dataLength: copied)
 }
@@ -823,14 +850,13 @@ private func serviceWrite(_ task: FetchedTask,
                     asc: SenseCode.ascNotReady, ascq: 0x00)
         return
     }
-    guard let payload = link.payload(slot: task.slotIndex) else {
-        postFailure(link, table, task: task, key: SenseCode.mediumError,
+    let (lba, blocks) = cdbRange(cdb: task.cdb, sixteenByte: task.opcode == SCSIOpcode.write16)
+    guard let sizes = transferBytes(blocks: blocks, requested: task.transferLength, blockSize: blockSize) else {
+        postFailure(link, table, task: task, key: SenseCode.illegalRequest,
                     asc: SenseCode.ascLBAOutOfRange, ascq: 0x00)
         return
     }
-    let (lba, blocks) = cdbRange(cdb: task.cdb, sixteenByte: task.opcode == SCSIOpcode.write16)
-    let byCDB = Int(blocks) * blockSize
-    let length = transferBytes(blocks: blocks, requested: task.transferLength, blockSize: blockSize)
+    let (byCDB, length) = sizes
     if length < byCDB {
         // The CDB asks for more bytes than the dext could map from the task's
         // buffer (the single-physical-segment framework limitation). Writing a
@@ -844,10 +870,22 @@ private func serviceWrite(_ task: FetchedTask,
         postCompletion(link, table, tag: task.taskTag, status: SAMStatus.good, dataLength: 0)
         return
     }
+    let (byteOffset, offOverflow) = lba.multipliedReportingOverflow(by: UInt64(blockSize))
+    guard !offOverflow else {
+        postFailure(link, table, task: task, key: SenseCode.illegalRequest,
+                    asc: SenseCode.ascLBAOutOfRange, ascq: 0x00)
+        return
+    }
 
-    // The dext already staged the outgoing bytes in our slot.
-    let data = Data(bytes: payload, count: length)
-    try await core.write(handle, offset: lba * UInt64(blockSize), data: data)
+    // Copy outgoing bytes out of the mapped arena while holding `activeCalls`.
+    guard let data = link.withPayload(slot: task.slotIndex, { payload in
+        Data(bytes: payload, count: length)
+    }) else {
+        postFailure(link, table, task: task, key: SenseCode.mediumError,
+                    asc: SenseCode.ascLBAOutOfRange, ascq: 0x00)
+        return
+    }
+    try await core.write(handle, offset: byteOffset, data: data)
     // We advertise DPOFUA, so the kernel may set the FUA bit (journal
     // commits, barriers) expecting the data on stable media at completion.
     if task.cdb[1] & 0x08 != 0 {
@@ -1156,7 +1194,6 @@ public actor DextBridge {
             { IOServiceMatching(name) },
             { IOServiceNameMatching(name) },
             { ["IOPropertyMatch": ["IOUserClass": name]] as CFDictionary },
-            { ["IOProviderClass": "IOUserSCSIParallelInterfaceController"] as CFDictionary },
         ]
         for build in builders {
             guard let matching = build() else { continue }

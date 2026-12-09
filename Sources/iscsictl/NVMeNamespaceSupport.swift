@@ -151,10 +151,22 @@ func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: B
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = arguments
-    // A temporary file avoids pipe backpressure while the child is monitored.
-    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    FileManager.default.createFile(atPath: file.path, contents: nil)
-    let handle = try FileHandle(forWritingTo: file)
+    // Create a private (0600, O_EXCL | O_NOFOLLOW) temporary file inside the
+    // user's 0700 cache directory to avoid pipe backpressure and world-readable
+    // /tmp leaks when $TMPDIR is overridden.
+    let cacheDir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/me.herko.iSCSIInitiator")
+    try? FileManager.default.createDirectory(
+        at: cacheDir, withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+    let tempBase = FileManager.default.fileExists(atPath: cacheDir.path)
+        ? cacheDir : FileManager.default.temporaryDirectory
+    let file = tempBase.appendingPathComponent(".cmd-\(UUID().uuidString)")
+    let fd = open(file.path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW, 0o600)
+    guard fd >= 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close(); try? FileManager.default.removeItem(at: file) }
     if captureOutput { process.standardOutput = handle }
     if quiet { process.standardError = handle }
@@ -166,8 +178,11 @@ func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: B
         let grace = Date().addingTimeInterval(2)
         while process.isRunning && Date() < grace { Thread.sleep(forTimeInterval: 0.05) }
         if process.isRunning {
-            guard kill(process.processIdentifier, SIGKILL) == 0 || errno == ESRCH else {
-                throw NamespaceError("Cannot terminate \(path): \(String(cString: strerror(errno))).")
+            let pid = process.processIdentifier
+            if pid > 0 {
+                guard kill(pid, SIGKILL) == 0 || errno == ESRCH else {
+                    throw NamespaceError("Cannot terminate \(path): \(String(cString: strerror(errno))).")
+                }
             }
         }
         // Reap the terminated child before callers inspect or tear down the

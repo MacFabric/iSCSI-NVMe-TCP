@@ -254,16 +254,27 @@ public final class PrefetchChunkCache: @unchecked Sendable {
         Int(min(UInt64(chunkBytes), capacity - key))
     }
 
+    /// Round `v` up to a multiple of `unit`, saturating at `UInt64.max` rather
+    /// than wrapping to `0` near the top of `UInt64`.
+    private static func alignUpSaturating(_ v: UInt64, to unit: UInt64) -> UInt64 {
+        let remainder = v % unit
+        if remainder == 0 { return v }
+        let (rounded, overflow) = v.addingReportingOverflow(unit - remainder)
+        return overflow ? UInt64.max : rounded
+    }
+
     /// Serve `[offset, offset+length)`, from cache when the covering chunks
     /// hold those bytes or are already on their way, and by one fetch of the
     /// request widened to the read-around unit when they do not.
     public func read(offset: UInt64, length: Int) throws -> Data {
         guard length > 0, offset < capacity else { return Data() }
         let chunk = UInt64(chunkBytes)
-        let end = min(offset &+ UInt64(length), capacity)
-        let count = Int(end - offset)
+        let clampedCount = min(UInt64(length), capacity - offset)
+        guard clampedCount > 0 else { return Data() }
+        let end = offset + clampedCount
+        let count = Int(clampedCount)
         let spanStart = (offset / chunk) * chunk
-        let spanEnd = min(((end &+ chunk &- 1) / chunk) * chunk, capacity)
+        let spanEnd = min(Self.alignUpSaturating(end, to: chunk), capacity)
 
         // Collect the covering entries, if each holds (or will hold) the part
         // of the request that falls in its chunk.
@@ -273,13 +284,16 @@ public final class PrefetchChunkCache: @unchecked Sendable {
         var allPresent = true
         var co = spanStart
         while co < spanEnd {
+            let (chunkEnd, chunkEndOverflow) = co.addingReportingOverflow(chunk)
+            let segEnd = chunkEndOverflow ? end : min(end, chunkEnd)
             guard let e = map[co],
-                  e.covers(Int(max(offset, co) - co), Int(min(end, co &+ chunk) - co)) else {
+                  e.covers(Int(max(offset, co) - co), Int(segEnd - co)) else {
                 allPresent = false
                 break
             }
             entries.append((co, e))
-            co += chunk
+            if chunkEndOverflow { break }
+            co = chunkEnd
         }
         var observed = false
         if allPresent {
@@ -343,7 +357,9 @@ public final class PrefetchChunkCache: @unchecked Sendable {
                 if let e = map[co], case .failed = e.snapshot {
                     removeLocked(co)
                 }
-                co += chunk
+                let (next, overflow) = co.addingReportingOverflow(chunk)
+                if overflow { break }
+                co = next
             }
             lock.unlock()
         }
@@ -356,7 +372,11 @@ public final class PrefetchChunkCache: @unchecked Sendable {
         if !observed { readAround?.observe(offset: offset, length: count) }
         let unit = UInt64(readAround?.unitBytes ?? chunkBytes)
         let fetchStart = (offset / unit) * unit
-        let fetchEnd = min(((end &+ unit &- 1) / unit) * unit, capacity)
+        let fetchEnd = min(Self.alignUpSaturating(end, to: unit), capacity)
+        guard fetchEnd >= fetchStart, fetchEnd - fetchStart <= UInt64(Int.max) else {
+            lock.unlock()
+            throw CacheError.shortRead
+        }
         let fetchLen = Int(fetchEnd - fetchStart)
         statsStore.misses += 1
         statsStore.readAroundBytes += UInt64(fetchLen - count)
@@ -369,11 +389,13 @@ public final class PrefetchChunkCache: @unchecked Sendable {
         if writeGeneration == generation {
             co = spanStart
             while co < spanEnd {
+                let (chunkEnd, chunkEndOverflow) = co.addingReportingOverflow(chunk)
                 let pieceStart = max(fetchStart, co)
-                let pieceEnd = min(fetchEnd, co &+ chunk)
+                let pieceEnd = chunkEndOverflow ? fetchEnd : min(fetchEnd, chunkEnd)
                 let piece = data.subdata(in: Int(pieceStart - fetchStart) ..< Int(pieceEnd - fetchStart))
                 keepFetchedLocked(piece, chunk: co, at: Int(pieceStart - co))
-                co += chunk
+                if chunkEndOverflow { break }
+                co = chunkEnd
             }
             evictLocked()
         }
@@ -397,17 +419,20 @@ public final class PrefetchChunkCache: @unchecked Sendable {
         guard length > 0, offset < capacity,
               UInt64(length) <= capacity - offset else { return nil }
         let chunk = UInt64(chunkBytes)
-        let end = offset &+ UInt64(length)
+        let end = offset + UInt64(length)
         var parts: [(start: UInt64, data: Data)] = []
         lock.lock()
         defer { lock.unlock() }
         var co = (offset / chunk) * chunk
         while co < end {
+            let (chunkEnd, chunkEndOverflow) = co.addingReportingOverflow(chunk)
+            let segEnd = chunkEndOverflow ? end : min(end, chunkEnd)
             guard let e = map[co],
-                  e.covers(Int(max(offset, co) - co), Int(min(end, co &+ chunk) - co)),
+                  e.covers(Int(max(offset, co) - co), Int(segEnd - co)),
                   case .ready(let data) = e.snapshot else { return nil }
             parts.append((co &+ UInt64(e.lo), data))
-            co += chunk
+            if chunkEndOverflow { break }
+            co = chunkEnd
         }
         return Self.assemble(parts, offset: offset, count: length)
     }
@@ -520,12 +545,16 @@ public final class PrefetchChunkCache: @unchecked Sendable {
     private func forEachOverlappingChunkLocked(
         offset: UInt64, length: Int, _ body: (UInt64, Entry) -> Void
     ) {
+        guard length > 0, offset < capacity else { return }
         let chunk = UInt64(chunkBytes)
         var co = (offset / chunk) * chunk
-        let end = offset &+ UInt64(length)
+        let (rawEnd, endOverflow) = offset.addingReportingOverflow(UInt64(length))
+        let end = endOverflow ? capacity : min(rawEnd, capacity)
         while co < end, co < capacity {
             if let e = map[co] { body(co, e) }
-            co += chunk
+            let (next, overflow) = co.addingReportingOverflow(chunk)
+            if overflow { break }
+            co = next
         }
     }
 
@@ -538,15 +567,19 @@ public final class PrefetchChunkCache: @unchecked Sendable {
         if depth > 0 {
             statsStore.maxDepth = max(statsStore.maxDepth, depth)
             let chunk = UInt64(chunkBytes)
-            var co = ((offset &+ UInt64(length) &+ chunk &- 1) / chunk) * chunk
+            let (readEnd, readEndOverflow) = offset.addingReportingOverflow(UInt64(length))
+            var co = readEndOverflow ? capacity : Self.alignUpSaturating(readEnd, to: chunk)
             var considered = 0
             while considered < depth, co < capacity {
                 let clen = fullLength(co)
-                // Absent, or left partly cached by a miss: either way a
+                // Absent, failed, or left partly cached by a miss: either way a
                 // stream about to cross the chunk needs all of it.
                 let wanted = map[co].map { e -> Bool in
-                    if case .ready = e.snapshot { return !e.covers(0, clen) }
-                    return false
+                    switch e.snapshot {
+                    case .ready: return !e.covers(0, clen)
+                    case .failed: return true
+                    case .pending: return false
+                    }
                 } ?? true
                 if wanted {
                     let e = Entry(pendingSpeculativeOf: clen)
@@ -556,7 +589,9 @@ public final class PrefetchChunkCache: @unchecked Sendable {
                     statsStore.speculatedBytes += UInt64(clen)
                 }
                 considered += 1
-                co += chunk
+                let (next, overflow) = co.addingReportingOverflow(chunk)
+                if overflow { break }
+                co = next
             }
             evictLocked()
         }
@@ -611,20 +646,29 @@ public final class PrefetchChunkCache: @unchecked Sendable {
     }
 
     /// Keep the resident set at `maxCachedBytes`, evicting the coldest ready
-    /// chunk first. Pending chunks are never evicted: they represent traffic
-    /// already bought, and a waiter may hold a reference.
+    /// or failed chunk first. Pending chunks are never evicted: they represent
+    /// traffic already bought, and a waiter may hold a reference.
     private func evictLocked() {
         var candidate = order.oldest
         while residentBytes > maxCachedBytes, let key = candidate {
             candidate = order.newer(than: key)
-            guard let e = map[key], case .ready(let data) = e.snapshot else { continue }
-            removeLocked(key)
-            // Only what a caller read moves down a tier: unread speculation
-            // was never wanted the first time. And only whole chunks: the
-            // tier keys a slot by its chunk and serves it from the chunk's
-            // first byte, so part of one would be served as the wrong bytes.
-            if let onEvict, !e.speculative || e.used, e.lo == 0, data.count == fullLength(key) {
-                onEvict(key, data)
+            guard let e = map[key] else { continue }
+            switch e.snapshot {
+            case .pending:
+                continue
+            case .failed:
+                // Failed speculative entries hold no data to spill, and keeping
+                // them permanently would starve `maxCachedBytes`.
+                removeLocked(key)
+            case .ready(let data):
+                removeLocked(key)
+                // Only what a caller read moves down a tier: unread speculation
+                // was never wanted the first time. And only whole chunks: the
+                // tier keys a slot by its chunk and serves it from the chunk's
+                // first byte, so part of one would be served as the wrong bytes.
+                if let onEvict, !e.speculative || e.used, e.lo == 0, data.count == fullLength(key) {
+                    onEvict(key, data)
+                }
             }
         }
     }

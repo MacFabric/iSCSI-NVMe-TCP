@@ -64,13 +64,16 @@ struct TargetSim: AsyncParsableCommand {
     @Option(help: "Cap on the volatile write cache in MiB before it commits under pressure.")
     var cacheMib: Int = 256
 
-    @Flag(help: "Require CHAP; credentials come from --chap-user/--chap-secret.")
+    @Flag(help: "Require CHAP; credentials come from --chap-user and --chap-secret-file / $ISCSI_SIM_CHAP_SECRET.")
     var requireChap = false
 
     @Option(help: "CHAP username the initiator must present.")
     var chapUser: String?
 
-    @Option(help: "CHAP secret the initiator must present.")
+    @Option(help: "File containing the CHAP secret (preferred over --chap-secret).")
+    var chapSecretFile: String?
+
+    @Option(help: "CHAP secret (deprecated; prefer --chap-secret-file or $ISCSI_SIM_CHAP_SECRET so the secret is not visible in ps).")
     var chapSecret: String?
 
     @Option(help: ArgumentHelp(
@@ -80,9 +83,54 @@ struct TargetSim: AsyncParsableCommand {
     var redirectTo: String?
 
     mutating func run() async throws {
-        let capacityBlocks = capacityMib * 1024 * 1024 / UInt64(blockSize)
+        guard blockSize >= 512, blockSize <= 65_536, blockSize.nonzeroBitCount == 1 else {
+            throw ValidationError("--block-size must be a power of two between 512 and 65536")
+        }
+        guard cacheMib >= 0, cacheMib <= (Int.max >> 20) else {
+            throw ValidationError("--cache-mib must be non-negative and fit in memory")
+        }
+        let (capacityBytes, capOverflow) = capacityMib.multipliedReportingOverflow(by: 1_048_576)
+        guard !capOverflow else {
+            throw ValidationError("--capacity-mib overflows 64 bits")
+        }
+        let capacityBlocks = capacityBytes / UInt64(blockSize)
         guard capacityBlocks > 0 else {
             throw ValidationError("capacity of \(capacityMib) MiB is smaller than one \(blockSize)-byte block")
+        }
+
+        let resolvedChapSecret: String?
+        if let file = chapSecretFile {
+            let fd = open(file, O_RDONLY | O_NOFOLLOW)
+            guard fd >= 0 else { throw ValidationError("cannot open --chap-secret-file \(file)") }
+            defer { close(fd) }
+            var st = stat()
+            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+                  st.st_size >= 0, st.st_size <= 4096 else {
+                throw ValidationError("--chap-secret-file must be a regular file <= 4096 bytes")
+            }
+            var data = Data(count: Int(st.st_size))
+            if st.st_size > 0 {
+                let n = data.withUnsafeMutableBytes { read(fd, $0.baseAddress, Int(st.st_size)) }
+                guard n == Int(st.st_size) else { throw ValidationError("cannot read --chap-secret-file \(file)") }
+            }
+            guard var text = String(data: data, encoding: .utf8) else {
+                throw ValidationError("cannot decode --chap-secret-file \(file) as UTF-8")
+            }
+            while text.last == "\n" || text.last == "\r" { text.removeLast() }
+            resolvedChapSecret = text
+        } else if let env = ProcessInfo.processInfo.environment["ISCSI_SIM_CHAP_SECRET"], !env.isEmpty {
+            resolvedChapSecret = env
+        } else if let argSecret = chapSecret {
+            note("warning: --chap-secret exposes the secret in ps; prefer --chap-secret-file or $ISCSI_SIM_CHAP_SECRET")
+            resolvedChapSecret = argSecret
+        } else {
+            resolvedChapSecret = nil
+        }
+        if requireChap {
+            guard let user = chapUser, !user.isEmpty,
+                  let secret = resolvedChapSecret, !secret.isEmpty else {
+                throw ValidationError("--require-chap requires --chap-user and a secret (--chap-secret-file or $ISCSI_SIM_CHAP_SECRET)")
+            }
         }
 
         let disk: RAMDisk
@@ -126,7 +174,7 @@ struct TargetSim: AsyncParsableCommand {
             config.digestPick = digest
             config.requireChap = requireChap
             config.chapUser = chapUser
-            config.chapSecret = chapSecret
+            config.chapSecret = resolvedChapSecret
             config.discoveryTargets = [(name: targetName, addresses: ["127.0.0.1:\(port),1"])]
             let frozen = config
             server = try MockTargetServer(port: port, disk: disk, faultBox: faultBox, config: { frozen })
@@ -149,17 +197,20 @@ struct TargetSim: AsyncParsableCommand {
         }
 
         let stopSignal = StopSignal()
+        var control: ControlChannel?
         if controlPort != 0 {
             let commands = ControlCommands(disk: disk, server: server, faults: faultBox, stop: stopSignal,
                                            served: nvme ? .nvme : .iSCSI)
-            let control = try ControlChannel(port: controlPort) { line in
+            let channel = try ControlChannel(port: controlPort) { line in
                 await commands.run(line)
             }
-            let controlBound = try await control.start()
+            let controlBound = try await channel.start()
+            control = channel
             note("control socket on 127.0.0.1:\(controlBound) — try 'printf status | nc 127.0.0.1 \(controlBound)'")
         }
 
         await stopSignal.wait()
+        await control?.stop()
         await server.stop()
         note("stopped")
     }

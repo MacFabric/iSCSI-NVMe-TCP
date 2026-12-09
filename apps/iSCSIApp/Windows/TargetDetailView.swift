@@ -113,7 +113,7 @@ struct TargetDetailView: View {
         }
         if let bytes = row.session?.byteCount {
             return "\(record.host) — "
-                 + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+                 + ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
         }
         return lives
     }

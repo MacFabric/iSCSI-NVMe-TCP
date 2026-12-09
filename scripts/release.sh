@@ -287,13 +287,26 @@ resolved_only_gained_sparkle() {
     committed=$(mktemp)
     git show HEAD:Package.resolved >"$committed" 2>/dev/null || { rm -f "$committed"; return 1; }
     python3 - "$committed" Package.resolved <<'PY' || rc=$?
-import json, sys
+import json, re, sys
 def pins(path):
     with open(path) as f:
         return {p["identity"]: p for p in json.load(f).get("pins", [])}
 before, after = pins(sys.argv[1]), pins(sys.argv[2])
 kept = all(after.get(name) == pin for name, pin in before.items())
-sys.exit(0 if kept and set(after) - set(before) <= {"sparkle"} else 1)
+added = set(after) - set(before)
+if not (kept and added <= {"sparkle"}):
+    sys.exit(1)
+if "sparkle" in added:
+    sp = after["sparkle"]
+    state = sp.get("state") or {}
+    loc = (sp.get("location") or "").rstrip("/")
+    rev = state.get("revision") or ""
+    if loc not in ("https://github.com/sparkle-project/Sparkle",
+                   "https://github.com/sparkle-project/Sparkle.git"):
+        sys.exit(1)
+    if rev != "ab7d71291238df6e0492143b120c9b696a35f603" or state.get("version") not in (None, "2.10.1"):
+        sys.exit(1)
+sys.exit(0)
 PY
     rm -f "$committed"
     return "$rc"
@@ -353,7 +366,7 @@ fi
 say "archiving"
 # The metadata too: one left by an earlier run describes another DMG, and a
 # failed run must not leave it behind looking like its own.
-rm -rf "$ARCHIVE" "$EXPORT" "$STAGE" "$BUILD/release-metadata.env"
+rm -rf "$ARCHIVE" "$EXPORT" "$STAGE" "$BUILD/release-metadata.env" "$BUILD/release-metadata.json"
 mkdir -p "$BUILD"
 xcodebuild -project apps/iSCSIInitiator.xcodeproj \
     -scheme "$SCHEME" -configuration Release \
@@ -443,6 +456,12 @@ It would accept a connection from any process on the machine. Archive Release."
 fi
 echo "  ok  iscsid has no DEBUG authorization bypass"
 
+DAEMON_ID=$(codesign -dv "$APP/Contents/MacOS/iscsid" 2>&1 | sed -n 's/^Identifier=//p')
+[ "$DAEMON_ID" = "me.herko.iSCSIInitiator.iscsid" ] \
+    || die "iscsid signs as '$DAEMON_ID'. Check CREATE_INFOPLIST_SECTION_IN_BINARY
+in apps/project.yml: without an embedded Info.plist a tool signs as its file name."
+echo "  ok  iscsid signs as $DAEMON_ID"
+
 CTL="$APP/Contents/MacOS/iscsictl"
 [ -x "$CTL" ] || die "the command-line tool is missing from $CTL"
 
@@ -508,7 +527,7 @@ could not say which macOS this release needs."
 echo "  ok  minimum macOS $MIN_SYSTEM, from the app"
 
 check_binary() {
-    local path="$1" label="$2" out
+    local path="$1" label="$2" out ents bad
     [ -e "$path" ] || return 0
     out=$(codesign -dv --verbose=4 "$path" 2>&1)
 
@@ -521,26 +540,38 @@ check_binary() {
     grep -q "^Authority=Developer ID Application" <<<"$out" \
         || die "$label: not signed with Developer ID Application"
 
+    ents=$(codesign -d --entitlements :- "$path" 2>/dev/null || true)
+    for bad in \
+        com.apple.security.get-task-allow \
+        com.apple.security.cs.disable-library-validation \
+        com.apple.security.cs.allow-dyld-environment-variables \
+        com.apple.security.cs.allow-unsigned-executable-memory \
+        com.apple.developer.driverkit.allow-any-userclient-access; do
+        if grep -q "$bad" <<<"$ents"; then
+            die "$label: forbidden entitlement present ($bad)"
+        fi
+    done
+
     echo "  ok  $label"
 }
 
-# Every Mach-O in the bundle, not just the ones we remember to list. Frameworks
-# such as Sparkle carry nested signable units (Autoupdate, Updater.app) that are
-# easy to miss by hand.
+# Every Mach-O in the bundle (including non-executable dylibs and loadable
+# modules), not just the ones we remember to list. Frameworks such as Sparkle
+# carry nested signable units (Autoupdate, Updater.app) that are easy to miss.
 while IFS= read -r f; do
     case "$(file -b "$f")" in
         *Mach-O*) check_binary "$f" "${f#"$APP"/}" ;;
     esac
-done < <(find "$APP" -type f -perm +111 -not -path "*/_CodeSignature/*")
+done < <(find "$APP" -type f -not -path "*/_CodeSignature/*")
 
 check_binary "$APP/Contents/Extensions/iSCSIFSExtension.appex" "iSCSIFSExtension.appex"
 check_binary "$APP" "$APP_NAME.app"
 
-for b in "$APP" "$APP/Contents/Extensions/iSCSIFSExtension.appex"; do
-    [ -f "$b/Contents/embedded.provisionprofile" ] \
-        || die "${b#"$EXPORT"/}: no embedded.provisionprofile"
-done
-echo "  ok  embedded provisioning profiles present"
+# Only iSCSIFSExtension carries a restricted entitlement (fskit.fsmodule) and
+# therefore requires an embedded Developer ID provisioning profile.
+[ -f "$APP/Contents/Extensions/iSCSIFSExtension.appex/Contents/embedded.provisionprofile" ] \
+    || die "iSCSIFSExtension.appex: no embedded.provisionprofile"
+echo "  ok  FSKit extension embedded provisioning profile present"
 
 codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | sed 's/^/  /'
 
@@ -752,6 +783,15 @@ if [ "$SKIP_NOTARIZE" -eq 0 ]; then
     [ -n "$SIGN_UPDATE" ] || die "sign_update not found. It ships in Sparkle's package
 artifacts, which appear once the app has been built at least once. Override the
 search with SPARKLE_SIGN_UPDATE=/path/to/sign_update."
+    [ -f "$SIGN_UPDATE" ] && [ ! -L "$SIGN_UPDATE" ] \
+        || die "sign_update is missing or a symlink: $SIGN_UPDATE"
+    SIGN_UPDATE_SHA256="43c249771bafc3aa581228abae00731a012d324691b8292860896635050be76b"
+    if [ -z "${SPARKLE_SIGN_UPDATE:-}" ]; then
+        echo "$SIGN_UPDATE_SHA256  $SIGN_UPDATE" | shasum -a 256 -c - >/dev/null \
+            || die "sign_update SHA-256 mismatch (expected Sparkle 2.10.1 digest $SIGN_UPDATE_SHA256)"
+    fi
+    codesign --verify --strict "$SIGN_UPDATE" >/dev/null 2>&1 \
+        || die "sign_update failed codesign verification: $SIGN_UPDATE"
 
     # With no key file, sign_update reads the private key from the login
     # keychain — right on a Mac, impossible on a runner, where the key arrives
@@ -790,26 +830,35 @@ Nothing has been published."
 
     BUILD_NUMBER=$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")
     ASSET_URL="https://github.com/$GH_REPO/releases/download/v$VERSION/$(basename "$DMG")"
+    TARGET_SHA=$(git rev-parse HEAD)
 
-    # Everything needed to write the feed entry, as data, and written BEFORE
-    # anything is published, so that every failure from here on leaves it
-    # behind. CI builds from a tag but the feed lives on main, so it cannot just
-    # commit the appcast.xml this script edits; it re-applies this entry to
-    # main's copy. And a run that published and then failed is finished by hand
-    # from this file without rebuilding (docs/releasing.md, "When it goes
-    # wrong"), since the signature is over bytes that already exist. release.yml
-    # keeps it in the workflow artifact next to the DMG, and it is printed
-    # below, so it survives the runner. Nothing in it is secret.
-    cat >"$BUILD/release-metadata.env" <<EOF
-VERSION='$VERSION'
-BUILD_NUMBER='$BUILD_NUMBER'
-ED_SIGNATURE='$ED_SIG'
-ED_LENGTH='$ED_LEN'
-ASSET_URL='$ASSET_URL'
-MIN_SYSTEM='$MIN_SYSTEM'
-EOF
-    echo "  $BUILD/release-metadata.env:"
-    sed 's/^/    /' "$BUILD/release-metadata.env"
+    # Everything needed to write the feed entry, as structured JSON (consumed by
+    # CI without shell-sourcing) and safely shell-quoted .env (for manual
+    # recovery per docs/releasing.md). Written BEFORE anything is published.
+    python3 - "$BUILD/release-metadata.json" "$BUILD/release-metadata.env" \
+        "$VERSION" "$BUILD_NUMBER" "$ED_SIG" "$ED_LEN" "$ASSET_URL" "$MIN_SYSTEM" \
+        "$(basename "$DMG")" "$TARGET_SHA" <<'PY'
+import json, shlex, sys
+json_path, env_path, ver, bld, sig, length, url, min_sys, dmg_name, sha = sys.argv[1:]
+meta = {
+    "VERSION": ver,
+    "BUILD_NUMBER": bld,
+    "ED_SIGNATURE": sig,
+    "ED_LENGTH": length,
+    "ASSET_URL": url,
+    "MIN_SYSTEM": min_sys,
+    "DMG_NAME": dmg_name,
+    "TARGET_SHA": sha,
+}
+with open(json_path, "w", encoding="utf-8") as f:
+    json.dump(meta, f, indent=2, sort_keys=True)
+    f.write("\n")
+with open(env_path, "w", encoding="utf-8") as f:
+    for k, v in meta.items():
+        f.write(f"{k}={shlex.quote(v)}\n")
+PY
+    echo "  $BUILD/release-metadata.json:"
+    sed 's/^/    /' "$BUILD/release-metadata.json"
 
     # ------------------------------------------------- 10. publish, then verify
     #
@@ -849,7 +898,7 @@ EOF
             # tolower, not IGNORECASE: that is gawk's, and macOS awk ignores
             # it. HTTP/2 headers arrive lowercase, which is the only reason
             # this matched at all; an HTTP/1.1 answer would have read as none.
-            SERVED=$(curl -sIL "$ASSET_URL" \
+            SERVED=$(curl -sIL --proto '=https' --proto-redir '=https' --tlsv1.2 "$ASSET_URL" \
                 | awk 'tolower($1)=="content-length:" {gsub(/\r/,""); v=$2} END{print v}')
             [ "$SERVED" = "$ED_LEN" ] && break
             sleep 5

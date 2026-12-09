@@ -1,13 +1,20 @@
 import Foundation
 import Network
+import os
 
 /// A line-protocol control socket (`printf 'crash\n' | nc 127.0.0.1 3261`),
 /// dumb enough for shell scripts. Binding to loopback is the whole of the
 /// access control: a fixture that corrupts data on demand must never be
 /// reachable from the network the target serves.
 actor ControlChannel {
+    /// Bound concurrent control connections and line length (D-08).
+    private static let maxConnections = 8
+    private static let maxLineBytes = 4096
+
     private let listener: NWListener
     private let queue = DispatchQueue(label: "targetsim.control")
+    private let connQueue = DispatchQueue(label: "targetsim.control.conn", attributes: .concurrent)
+    private let activeConnections = OSAllocatedUnfairLock(initialState: 0)
     private let handle: @Sendable (String) async -> String
     public private(set) var port: UInt16 = 0
 
@@ -28,10 +35,23 @@ actor ControlChannel {
     func start() async throws -> UInt16 {
         let listener = self.listener
         let handle = self.handle
+        let connQueue = self.connQueue
+        let activeConnections = self.activeConnections
         listener.newConnectionHandler = { connection in
-            let queue = DispatchQueue(label: "targetsim.control.conn")
-            connection.start(queue: queue)
-            Task { await ControlChannel.serve(connection, handle) }
+            let admitted = activeConnections.withLock { count -> Bool in
+                guard count < Self.maxConnections else { return false }
+                count += 1
+                return true
+            }
+            guard admitted else {
+                connection.cancel()
+                return
+            }
+            connection.start(queue: connQueue)
+            Task {
+                defer { activeConnections.withLock { $0 -= 1 } }
+                await ControlChannel.serve(connection, handle)
+            }
         }
         let bound: UInt16 = try await withCheckedThrowingContinuation { continuation in
             let once = OnceFlag()
@@ -61,11 +81,9 @@ actor ControlChannel {
         _ connection: NWConnection,
         _ handle: @Sendable (String) async -> String
     ) async {
+        defer { connection.cancel() }
         var pending = Data()
         while true {
-            // `try?` would flatten the optional and lose the difference
-            // between "socket error" and "peer closed"; both end the loop, but
-            // only one of them should also drop a half-read command.
             let received: Data?
             do {
                 received = try await receive(connection)
@@ -73,25 +91,38 @@ actor ControlChannel {
                 return
             }
             guard let chunk = received else { break } // peer closed
+            if chunk.isEmpty { continue }
             pending.append(chunk)
+            if pending.count > maxLineBytes && !pending.contains(0x0A) {
+                try? await send(connection, Data("err line too long\n".utf8))
+                return
+            }
             while let newline = pending.firstIndex(of: 0x0A) {
                 let lineBytes = pending[pending.startIndex ..< newline]
                 pending = pending[pending.index(after: newline)...]
+                if lineBytes.count > maxLineBytes {
+                    try? await send(connection, Data("err line too long\n".utf8))
+                    return
+                }
                 let line = String(decoding: lineBytes, as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if line.isEmpty { continue }
-                let reply = await handle(line) + "\n"
-                try? await send(connection, Data(reply.utf8))
+                let reply = await handle(line)
+                try? await send(connection, Data((reply + "\n").utf8))
+                // Close immediately on any unrecognized verb: blocks cross-
+                // protocol HTTP POST / browser SSRF smuggling against loopback.
+                if reply.hasPrefix("err unknown verb") { return }
             }
         }
         // A command sent without a trailing newline is still a command.
-        let trailing = String(decoding: pending, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trailing.isEmpty {
-            let reply = await handle(trailing) + "\n"
-            try? await send(connection, Data(reply.utf8))
+        if pending.count <= maxLineBytes {
+            let trailing = String(decoding: pending, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trailing.isEmpty {
+                let reply = await handle(trailing) + "\n"
+                try? await send(connection, Data(reply.utf8))
+            }
         }
-        connection.cancel()
     }
 
     private static func receive(_ connection: NWConnection) async throws -> Data? {
@@ -104,7 +135,7 @@ actor ControlChannel {
                 } else if isComplete {
                     c.resume(returning: nil)
                 } else {
-                    c.resume(returning: Data())
+                    c.resume(returning: nil)
                 }
             }
         }

@@ -262,6 +262,34 @@ final class AttachmentManager: ObservableObject {
     /// `refreshVolumes` checks it the same way, and reads again instead.
     private var attachmentsGeneration = 0
 
+    /// Dedicated queue for blocking subprocess I/O (`mount`, `hdiutil`,
+    /// `diskutil`, `umount`) so stalled targets never starve Swift's fixed-
+    /// width cooperative concurrency thread pool.
+    nonisolated private static let subprocessQueue = DispatchQueue(
+        label: "me.herko.iSCSIInitiator.app.subprocess",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
+    nonisolated private static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            subprocessQueue.async {
+                do { continuation.resume(returning: try work()) }
+                catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    nonisolated private static func runBlocking<T: Sendable>(
+        _ work: @escaping @Sendable () -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            subprocessQueue.async { continuation.resume(returning: work()) }
+        }
+    }
+
     private var unmountObserver: NSObjectProtocol?
     private var mountObserver: NSObjectProtocol?
 
@@ -398,7 +426,7 @@ final class AttachmentManager: ObservableObject {
                 case .refreshVolumes:
                     continue
                 case .detachTheRest:
-                    attachLog.notice("the disk under \(path, privacy: .public) was gone by the look \(offset.description, privacy: .public) after its unmount: ejected after all")
+                    attachLog.notice("the disk under \(path, privacy: .private) was gone by the look \(offset.description, privacy: .public) after its unmount: ejected after all")
                     await detachTheRest(of: owner, after: "a Finder eject of \(path)")
                     return
                 }
@@ -654,108 +682,126 @@ final class AttachmentManager: ObservableObject {
 
         // Everything below shells out — `mount -F`, `hdiutil attach` — and each
         // call blocks until the target answers, which is *never* while it is
-        // unreachable (measured 2026-09-11: `mount -F`'s login and `hdiutil
-        // detach` both hang indefinitely under a wedged NAS). On `@MainActor`
-        // that is a beach-balled app, so the blocking sequence runs on a
-        // detached task over `Sendable` inputs and only the result crosses back.
-        let probe: (device: String?, volumes: [String], isBlank: Bool?, locked: [String]) = try await Task.detached {
+        // unreachable. Run on `subprocessQueue` so blocking I/O never starves
+        // the main actor or Swift's cooperative thread pool.
+        let probe: (device: String?, volumes: [String], isBlank: Bool?, locked: [String]) = try await Self.runBlocking {
             // Idempotent: attaching something already attached should report the
             // existing volume, not stack a second mount on the same path.
             let fskitWasMounted = Self.isMounted(hiddenPath)
-            if !fskitWasMounted {
-                let result = try Self.run("/sbin/mount",
-                                          ["-F", "-t", "iSCSI", url, hiddenPath])
-                if result.status != 0 {
-                    // "File system named iSCSI not found" is as often "installed
-                    // more than once" as "not installed". Prune, retry once, and
-                    // only explain if that still fails.
-                    let pruned = FSKitRegistrationAudit.pruneDuplicates()
-                    var retried: ProcessResult?
-                    if !pruned.isEmpty {
-                        retried = try? Self.run("/sbin/mount",
-                                                ["-F", "-t", "iSCSI", url, hiddenPath])
+                var mountedFSKitHere = false
+                if !fskitWasMounted {
+                    let result = try Self.run("/sbin/mount",
+                                              ["-F", "-t", "iSCSI", url, hiddenPath])
+                    if result.status != 0 {
+                        // "File system named iSCSI not found" is as often "installed
+                        // more than once" as "not installed". Prune, retry once, and
+                        // only explain if that still fails.
+                        let pruned = FSKitRegistrationAudit.pruneDuplicates()
+                        var retried: ProcessResult?
+                        if !pruned.isEmpty {
+                            retried = try? Self.run("/sbin/mount",
+                                                    ["-F", "-t", "iSCSI", url, hiddenPath])
+                        }
+                        if retried?.status != 0 {
+                            throw AttachmentError.fskitMountFailed(
+                                (retried ?? result).combined, duplicates: pruned)
+                        }
                     }
-                    if retried?.status != 0 {
-                        throw AttachmentError.fskitMountFailed(
-                            (retried ?? result).combined, duplicates: pruned)
+                    mountedFSKitHere = true
+                }
+
+                // If we mounted FSKit in this call and fail before producing an
+                // attached device, unmount it so we don't leak an invisible
+                // FSKit mount and daemon session.
+                var succeeded = false
+                defer {
+                    if mountedFSKitHere, !succeeded,
+                       Self.attachedDevice(forImage: imagePath) == nil,
+                       Self.isMounted(hiddenPath) {
+                        _ = try? Self.run("/sbin/umount", [hiddenPath])
+                        if !Self.isMounted(hiddenPath) { rmdir(hiddenPath) }
                     }
                 }
-            }
 
-            guard FileManager.default.fileExists(atPath: imagePath) else {
-                throw AttachmentError.noImageServed(imagePath)
-            }
+                guard FileManager.default.fileExists(atPath: imagePath) else {
+                    throw AttachmentError.noImageServed(imagePath)
+                }
 
-            switch ImageAttachPlan.decide(fskitWasMounted: fskitWasMounted,
-                                          existingDevice: Self.attachedDevice(forImage: imagePath)) {
-            case .reuse(let existing) where raw:
-                return (existing, Self.mountPoints(ofDevice: existing), nil, [])
-            case .reuse(let existing):
-                let volumes = Self.mountPoints(ofDevice: existing)
-                Self.disableAccessTimes(on: volumes)
-                let after = Self.unlockSavedVolumes(device: existing, volumes: volumes)
-                return (existing, after.volumes, nil, after.locked)
-            case .replaceStale(let stale):
-                // Left by a logout that took the FSKit mount down but not the
-                // device; it serves nothing, so forcing it off loses nothing.
-                attachLog.notice("detaching stale \(stale, privacy: .public), left over from an earlier FSKit mount of \(imagePath, privacy: .public)")
-                _ = try? Self.run("/usr/bin/hdiutil", ["detach", stale, "-force"])
-            case .attach:
-                break
-            }
-            // A GPT written with 4096-byte blocks is invisible at DiskImages'
-            // default of 512 (GitHub issue #2), and a blank 4Kn LUN should be
-            // partitioned at 4096; see PartitionTableProbe. Every other disk
-            // gets the default.
-            let (blockSize, isBlank, holdsAPFS) = Self.attachBlockSize(image: imagePath, volume: hiddenPath)
+                switch ImageAttachPlan.decide(fskitWasMounted: fskitWasMounted,
+                                              existingDevice: Self.attachedDevice(forImage: imagePath)) {
+                case .reuse(let existing) where raw:
+                    succeeded = true
+                    return (existing, Self.mountPoints(ofDevice: existing), nil, [])
+                case .reuse(let existing):
+                    let volumes = Self.mountPoints(ofDevice: existing)
+                    Self.disableAccessTimes(on: volumes)
+                    let after = Self.unlockSavedVolumes(device: existing, volumes: volumes)
+                    succeeded = true
+                    return (existing, after.volumes, nil, after.locked)
+                case .replaceStale(let stale):
+                    // Left by a logout that took the FSKit mount down but not the
+                    // device; it serves nothing, so forcing it off loses nothing.
+                    attachLog.notice("detaching stale \(stale, privacy: .public), left over from an earlier FSKit mount of \(imagePath, privacy: .private)")
+                    _ = try? Self.run("/usr/bin/hdiutil", ["detach", stale, "-force"])
+                case .attach:
+                    break
+                }
+                // A GPT written with 4096-byte blocks is invisible at DiskImages'
+                // default of 512 (GitHub issue #2), and a blank 4Kn LUN should be
+                // partitioned at 4096; see PartitionTableProbe. Every other disk
+                // gets the default.
+                let (blockSize, isBlank, holdsAPFS) = Self.attachBlockSize(image: imagePath, volume: hiddenPath)
 
-            // Nothing mounted, so nothing to unlock and no access times to
-            // turn off: whatever is on the disk belongs to its user.
-            if raw {
-                let device = try Self.attachRawDevice(image: imagePath, blockSize: blockSize)
-                attachLog.log("attached \(device, privacy: .public) as a raw device, nothing mounted")
-                return (device, [], isBlank, [])
-            }
+                // Nothing mounted, so nothing to unlock and no access times to
+                // turn off: whatever is on the disk belongs to its user.
+                if raw {
+                    let device = try Self.attachRawDevice(image: imagePath, blockSize: blockSize)
+                    attachLog.log("attached \(device, privacy: .public) as a raw device, nothing mounted")
+                    succeeded = true
+                    return (device, [], isBlank, [])
+                }
 
-            // A disk with locked volumes stays attached without mounting, so
-            // nothing asks for a password the attach could not use; its saved
-            // password, if any, unlocks it. DiskImages2 keeps its own attach,
-            // unchanged and untested with locked volumes.
-            if engine == .hdiutil, holdsAPFS,
-               let device = Self.attachUnmountedIfLocked(image: imagePath, blockSize: blockSize) {
-                let after = Self.unlockSavedVolumes(device: device, volumes: [])
-                return (device, after.volumes, isBlank, after.locked)
-            }
+                // A disk with locked volumes stays attached without mounting, so
+                // nothing asks for a password the attach could not use; its saved
+                // password, if any, unlocks it. DiskImages2 keeps its own attach,
+                // unchanged and untested with locked volumes.
+                if engine == .hdiutil, holdsAPFS,
+                   let device = Self.attachUnmountedIfLocked(image: imagePath, blockSize: blockSize) {
+                    let after = Self.unlockSavedVolumes(device: device, volumes: [])
+                    succeeded = true
+                    return (device, after.volumes, isBlank, after.locked)
+                }
 
-            var attached: (device: String?, volumes: [String])?
-            if engine == .diskImages2 {
-                do {
-                    attached = try Self.attachWithDiskImages2(image: imagePath, blockSize: blockSize)
-                } catch {
-                    // Never attach the same image twice: if the newer engine
-                    // got as far as a device, that is the attach.
-                    if let device = Self.attachedDevice(forImage: imagePath) {
-                        attachLog.error("DiskImages2 attach reported \(String(describing: error), privacy: .public), but \(device, privacy: .public) serves the image; using it")
-                        attached = (device, Self.waitForVolumes(of: device, image: imagePath))
-                    } else {
-                        attachLog.error("DiskImages2 attach failed, falling back to hdiutil: \(String(describing: error), privacy: .public)")
+                var attached: (device: String?, volumes: [String])?
+                if engine == .diskImages2 {
+                    do {
+                        attached = try Self.attachWithDiskImages2(image: imagePath, blockSize: blockSize)
+                    } catch {
+                        // Never attach the same image twice: if the newer engine
+                        // got as far as a device, that is the attach.
+                        if let device = Self.attachedDevice(forImage: imagePath) {
+                            attachLog.error("DiskImages2 attach reported \(String(describing: error), privacy: .public), but \(device, privacy: .public) serves the image; using it")
+                            attached = (device, Self.waitForVolumes(of: device, image: imagePath))
+                        } else {
+                            attachLog.error("DiskImages2 attach failed, falling back to hdiutil: \(String(describing: error), privacy: .public)")
+                        }
                     }
                 }
-            }
-            let result = try attached ?? Self.attachWithHdiutil(image: imagePath, blockSize: blockSize)
-            Self.disableAccessTimes(on: result.volumes)
-            let after = Self.unlockSavedVolumes(device: result.device, volumes: result.volumes)
-            return (result.device, after.volumes, isBlank, after.locked)
-        }.value
+                let result = try attached ?? Self.attachWithHdiutil(image: imagePath, blockSize: blockSize)
+                Self.disableAccessTimes(on: result.volumes)
+                let after = Self.unlockSavedVolumes(device: result.device, volumes: result.volumes)
+                succeeded = true
+                return (result.device, after.volumes, isBlank, after.locked)
+        }
         // What the disk ended up as: its engine, and every volume on it that
         // can be mounted and unmounted, mounted or not.
         var served: ImageAttachEngine?
         var volumes: [VolumeInfo] = []
         var unidentified: [String] = []
         if let device = probe.device {
-            let (engine, listed) = await Task.detached {
+            let (engine, listed) = await Self.runBlocking {
                 (Self.attachedEngine(forImage: imagePath), Self.volumes(ofDevice: device))
-            }.value
+            }
             served = engine
             if let listed {
                 volumes = listed
@@ -764,7 +810,7 @@ final class AttachmentManager: ObservableObject {
                 let shown = Set(listed.compactMap(\.mountPoint))
                 let unlisted = probe.volumes.filter { !shown.contains($0) }
                 if !unlisted.isEmpty {
-                    attachLog.error("hdiutil reports \(unlisted.joined(separator: ", "), privacy: .public) mounted, but diskutil lists no volume of \(device, privacy: .public) there")
+                    attachLog.error("hdiutil reports \(unlisted.joined(separator: ", "), privacy: .private) mounted, but diskutil lists no volume of \(device, privacy: .public) there")
                 }
             } else {
                 // Never "nothing mounted" after a mount that worked.
@@ -838,16 +884,13 @@ final class AttachmentManager: ObservableObject {
         try Task.checkCancellation()
         let hiddenPath = hidden.path
 
-        // The teardown blocks: `diskutil unmountDisk` flushes and `hdiutil
-        // detach` waits on the device, and both hang indefinitely while the
-        // target is unreachable (measured 2026-09-11). This is the path that
-        // actually beach-balls the app — a Detach tap, or a Finder eject routed
-        // through `volumeDisappeared`, on a wedged mount — so it runs on a
-        // detached task and only the list mutation happens back on the actor.
-        let (failure, left) = await Task.detached { () -> (DetachError?, Attachment.Layers?) in
+        // The teardown blocks on `subprocessQueue` so it never blocks the main
+        // actor or Swift's cooperative pool. `namespaceLock` above already
+        // holds the shared advisory flock for `hidden`.
+        let (failure, left) = await Self.runBlocking { () -> (DetachError?, Attachment.Layers?) in
             let failure = Self.tearDown(image: imagePath, mountPoint: hiddenPath, force: force)
             return (failure, Self.layers(image: imagePath, mountPoint: hiddenPath))
-        }.value
+        }
 
         if let left {
             // Something is still up: keep it listed — and detachable — as it is.
@@ -974,7 +1017,7 @@ final class AttachmentManager: ObservableObject {
             attachment.device.map { (attachment.tag, $0) }
         }, uniquingKeysWith: { first, _ in first })
         struct Vanished: Sendable { let device: String, imageListed: Bool?, nodeExists: Bool }
-        let (found, vanished) = await Task.detached { () -> ([Attachment], [String: Vanished]) in
+        let (found, vanished) = await Self.runBlocking { () -> ([Attachment], [String: Vanished]) in
             let devices = probes.map { Self.attachedDevice(forImage: $0.imagePath) }
             // One pair of `diskutil` listings serves every disk.
             let listings = devices.contains { $0 != nil } ? Self.diskListings() : nil
@@ -1007,7 +1050,7 @@ final class AttachmentManager: ObservableObject {
                     engine: device == nil ? nil : Self.attachedEngine(forImage: candidate.imagePath))
             }
             return (found, vanished)
-        }.value
+        }
         // Someone mutated the list while we were probing (a detach, an attach,
         // or a newer reconcile). Their state is fresher than ours; leave it,
         // and what this probe saw go with it.
@@ -1212,7 +1255,7 @@ final class AttachmentManager: ObservableObject {
         guard let device, volumes.isEmpty else { return [] }
         let locked = lockedAPFSVolumes(onDevice: device).map(\.name)
         if !locked.isEmpty {
-            attachLog.log("\(device, privacy: .public) holds locked encrypted volumes: \(locked.joined(separator: ", "), privacy: .public)")
+            attachLog.log("\(device, privacy: .public) holds locked encrypted volumes: \(locked.joined(separator: ", "), privacy: .private)")
         }
         return locked
     }
@@ -1244,7 +1287,7 @@ final class AttachmentManager: ObservableObject {
         }
         guard unlockedAny else {
             let names = locked.map(\.name)
-            attachLog.log("\(device, privacy: .public) holds locked encrypted volumes: \(names.joined(separator: ", "), privacy: .public)")
+            attachLog.log("\(device, privacy: .public) holds locked encrypted volumes: \(names.joined(separator: ", "), privacy: .private)")
             return (volumes, names)
         }
         // `diskutil` has mounted it by the time it returns; hdiutil's view of
@@ -1263,18 +1306,26 @@ final class AttachmentManager: ObservableObject {
     /// it did not unlock; both are only logged. The attach's unlock and
     /// Mount's.
     nonisolated private static func unlockWithSavedPassword(_ volume: LockedAPFSVolumes.Volume) -> Bool {
-        guard let uuid = volume.uuid,
-              let password = EncryptedVolumePassword.saved(forVolumeUUID: uuid) else { return false }
+        guard volume.identifier.range(of: #"^disk\d+s\d+$"#, options: .regularExpression) != nil,
+              let uuid = volume.uuid,
+              var password = EncryptedVolumePassword.saved(forVolumeUUID: uuid) else { return false }
+        defer {
+            password.withUnsafeMutableBytes { raw in
+                if let base = raw.baseAddress, raw.count > 0 {
+                    _ = memset_s(base, raw.count, 0, raw.count)
+                }
+            }
+        }
         // Unprivileged, and it mounts the volume as well (0.28 s on the
         // 26 VM). On stdin, so the password is in no argument list.
         let result = try? run("/usr/sbin/diskutil",
                               ["apfs", "unlockVolume", volume.identifier, "-stdinpassphrase"],
                               input: password)
         if result?.status == 0 {
-            attachLog.log("unlocked \(volume.name, privacy: .public) (\(volume.identifier, privacy: .public)) with its saved password")
+            attachLog.log("unlocked \(volume.name, privacy: .private) (\(volume.identifier, privacy: .public)) with its saved password")
             return true
         }
-        attachLog.notice("could not unlock \(volume.name, privacy: .public) with its saved password: \(result?.combined ?? "diskutil did not run", privacy: .public)")
+        attachLog.notice("could not unlock \(volume.name, privacy: .private) with its saved password: \(result?.combined ?? "diskutil did not run", privacy: .public)")
         return false
     }
 
@@ -1376,10 +1427,10 @@ final class AttachmentManager: ObservableObject {
             else { continue }
             let result = try? run("/sbin/mount", ["-u", "-o", options, path])
             if result?.status == 0 {
-                attachLog.log("remounted \(path, privacy: .public) with \(options, privacy: .public)")
+                attachLog.log("remounted \(path, privacy: .private) with \(options, privacy: .public)")
             } else {
                 attachLog.error("""
-                    could not remount \(path, privacy: .public) noatime: \
+                    could not remount \(path, privacy: .private) noatime: \
                     \(result?.combined ?? "mount did not run", privacy: .public)
                     """)
             }
@@ -1518,18 +1569,37 @@ final class AttachmentManager: ObservableObject {
         process.standardOutput = out
         process.standardError = err
         let stdin = input.map { _ in Pipe() }
-        if let stdin { process.standardInput = stdin }
+        if let stdin {
+            _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            process.standardInput = stdin
+        }
         try process.run()
         if let stdin, let input {
-            stdin.fileHandleForWriting.write(input)
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
             try? stdin.fileHandleForWriting.close()
         }
-        // Read before waiting: hdiutil's -plist output can fill the pipe
-        // buffer, and an undrained child blocks forever.
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
+        // Drain stdout and stderr concurrently so a child writing >64 KiB to
+        // stderr cannot deadlock while we wait on stdout.
+        let group = DispatchGroup()
+        let outBox = OSAllocatedUnfairLock(initialState: Data())
+        let errBox = OSAllocatedUnfairLock(initialState: Data())
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            outBox.withLock { $0 = data }
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = err.fileHandleForReading.readDataToEndOfFile()
+            errBox.withLock { $0 = data }
+            group.leave()
+        }
+        group.wait()
         process.waitUntilExit()
-        return ProcessResult(status: process.terminationStatus, stdout: outData, stderr: errData)
+        return ProcessResult(status: process.terminationStatus,
+                             stdout: outBox.withLock { $0 },
+                             stderr: errBox.withLock { $0 })
     }
 }
 

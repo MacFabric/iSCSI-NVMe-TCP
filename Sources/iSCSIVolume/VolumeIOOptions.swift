@@ -53,15 +53,31 @@ public struct VolumeIOOptions: Equatable, Sendable {
             : shipping
     }
 
+    /// Whether raw measurement query overrides (`reads=`, `cache=`) are
+    /// honored by default: enabled in debug builds for benchmarking and
+    /// disabled in release builds so unprivileged `mount -F` URLs cannot
+    /// bypass the validated profiles or disable write-through caching.
+    #if DEBUG
+    public static let defaultAllowDebugOverrides = true
+    #else
+    public static let defaultAllowDebugOverrides = false
+    #endif
+
     /// The options for a mount: the shipping behaviour, or the DiskImages2
     /// profile when the query carries `engine=diskimages2`, then any
-    /// recognised override. Unrecognised values are ignored, so a typo falls
-    /// back to the profile rather than to something unmeasured.
-    public static func resolve(query: [URLQueryItem], osMajor: Int) -> VolumeIOOptions {
+    /// recognised override (when `allowDebugOverrides` is enabled).
+    /// Unrecognised values are ignored, so a typo falls back to the profile
+    /// rather than to something unmeasured.
+    public static func resolve(
+        query: [URLQueryItem],
+        osMajor: Int,
+        allowDebugOverrides: Bool = defaultAllowDebugOverrides
+    ) -> VolumeIOOptions {
         let wantsDiskImages2 = query.contains {
             $0.name == ImageAttachEngine.mountQuery.name && $0.value == ImageAttachEngine.mountQuery.value
         }
         var options = wantsDiskImages2 ? diskImages2Profile(osMajor: osMajor) : shipping
+        guard allowDebugOverrides else { return options }
         for item in query {
             switch (item.name, item.value) {
             case ("reads", "async"): options.asyncReads = true

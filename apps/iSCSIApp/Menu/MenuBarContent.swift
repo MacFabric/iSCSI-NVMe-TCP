@@ -139,7 +139,7 @@ private struct MenuRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.target.displayName).lineLimit(1)
                 if let bytes = row.session?.byteCount {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(bytes),
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes),
                                                    countStyle: .file))
                         .font(.caption).foregroundStyle(.secondary)
                 }

@@ -43,6 +43,11 @@ public actor DaemonCore {
         var longestOperation: Duration = .zero
         /// The unit this session holds for a filesystem, released at logout.
         var claim: UnitKey?
+        /// The account (`uid`) that opened this session, or nil for in-process
+        /// direct callers (tests / tools).
+        let owner: uid_t?
+        /// The portal key used to account `unitUsers` on logout.
+        let unitKey: UnitKey
     }
 
     /// One LUN or namespace, named the way a mount of it is: by target name
@@ -50,14 +55,40 @@ public actor DaemonCore {
     /// through a group address, is still one disk. Lowercased because IQNs
     /// compare case-insensitively, and refusing too much here costs a retry
     /// where refusing too little costs a filesystem.
+    ///
+    /// Loopback targets (`127.0.0.1`, `::1`, `localhost`) are separated from
+    /// network targets by `loopbackPort` so another account running a local
+    /// simulator on loopback with the same IQN/LUN cannot lock out a user's
+    /// real NAS target.
     struct UnitKey: Hashable, Sendable {
         let name: String
         let unit: UInt64
-        init(targetIQN: String, lun: UInt64) {
+        let loopbackPort: UInt16?
+        init(host: String = "", port: UInt16 = 0, targetIQN: String, lun: UInt64) {
             name = targetIQN.lowercased()
             unit = lun
+            loopbackPort = Self.isLoopback(host) ? port : nil
+        }
+
+        private static func isLoopback(_ host: String) -> Bool {
+            let h = host.lowercased()
+            return h == "localhost" || h == "127.0.0.1" || h == "::1" || h.hasPrefix("127.")
         }
     }
+
+    /// Per-account scope for `unitUsers` and `removingUnits` so one user
+    /// opening a session or removing a target cannot block another user's
+    /// configuration deletion.
+    struct ScopedUnitKey: Hashable, Sendable {
+        let owner: uid_t?
+        let key: UnitKey
+    }
+
+    /// Upper bounds on concurrent daemon activity so a misbehaving client
+    /// cannot exhaust root file descriptors or memory.
+    static let maxActiveSessions = 64
+    static let maxConcurrentProbes = 16
+    private var activeProbes = 0
 
     /// Units held by a filesystem's session, and by which handle ("" while
     /// that login is still in progress). At most one per unit, from any user,
@@ -73,21 +104,43 @@ public actor DaemonCore {
     /// held for a moment.
     private let unitClaimWait: Duration
     private var sessions: [String: SessionEntry] = [:]
-    private var unitUsers: [UnitKey: Int] = [:]
-    private var removingUnits: Set<UnitKey> = []
+    private var unitUsers: [ScopedUnitKey: Int] = [:]
+    private var removingUnits: Set<ScopedUnitKey> = []
+
+    private func isUnitInUse(_ key: UnitKey, for owner: uid_t?) -> Bool {
+        if let owner {
+            return unitUsers[ScopedUnitKey(owner: owner, key: key), default: 0] > 0
+                || unitUsers[ScopedUnitKey(owner: nil, key: key), default: 0] > 0
+                || removingUnits.contains(ScopedUnitKey(owner: owner, key: key))
+                || removingUnits.contains(ScopedUnitKey(owner: nil, key: key))
+        }
+        return unitUsers.contains { $0.key.key == key && $0.value > 0 }
+            || removingUnits.contains { $0.key == key }
+    }
+
+    private func isUnitBeingRemoved(_ key: UnitKey, for owner: uid_t?) -> Bool {
+        if let owner {
+            return removingUnits.contains(ScopedUnitKey(owner: owner, key: key))
+                || removingUnits.contains(ScopedUnitKey(owner: nil, key: key))
+        }
+        return removingUnits.contains { $0.key == key }
+    }
 
     /// Reserve across actor suspension: no login can overlap deletion.
     public func withTargetRemoval(record: TargetRecord,
+                                  owner: uid_t? = nil,
                                   operation: @Sendable () async throws -> Void) async throws {
-        let key = UnitKey(targetIQN: record.targetIQN, lun: record.lun)
+        let key = UnitKey(host: record.host, port: record.port,
+                          targetIQN: record.targetIQN, lun: record.lun)
+        let scoped = ScopedUnitKey(owner: owner, key: key)
         let deadline = ContinuousClock.now.advanced(by: unitClaimWait)
-        while unitUsers[key, default: 0] > 0 || removingUnits.contains(key) {
+        while isUnitInUse(key, for: owner) {
             guard ContinuousClock.now < deadline else { throw TargetRemovalError.inUse }
             try await Task.sleep(for: .milliseconds(100))
         }
         try Task.checkCancellation()
-        removingUnits.insert(key)
-        defer { removingUnits.remove(key) }
+        removingUnits.insert(scoped)
+        defer { removingUnits.remove(scoped) }
         try await operation()
     }
 
@@ -154,6 +207,9 @@ public actor DaemonCore {
 
     public func discover(host: String, port: UInt16, chap: CHAP.Credentials? = nil,
                          binding: InterfaceBinding? = nil) async throws -> [DiscoveredTarget] {
+        guard activeProbes < Self.maxConcurrentProbes else { throw POSIXError(.EAGAIN) }
+        activeProbes += 1
+        defer { activeProbes -= 1 }
         let transport = try await transportFactory(host, port, binding)
         return try await Discovery.sendTargets(
             transport: transport,
@@ -166,6 +222,9 @@ public actor DaemonCore {
     /// NVMe/TCP discovery at a portal: the discovery log page's subsystems.
     public func discoverSubsystems(host: String, port: UInt16,
                                    binding: InterfaceBinding? = nil) async throws -> [DiscoveredTarget] {
+        guard activeProbes < Self.maxConcurrentProbes else { throw POSIXError(.EAGAIN) }
+        activeProbes += 1
+        defer { activeProbes -= 1 }
         let transport = try await transportFactory(host, port, binding)
         return try await NVMeDiscovery.getLogPage(transport: transport, host: hostIdentity)
     }
@@ -181,6 +240,9 @@ public actor DaemonCore {
     public func listUnits(host: String, port: UInt16, targetIQN: String,
                           chap: CHAP.Credentials? = nil,
                           binding: InterfaceBinding? = nil) async throws -> [LUNInfo] {
+        guard activeProbes < Self.maxConcurrentProbes else { throw POSIXError(.EAGAIN) }
+        activeProbes += 1
+        defer { activeProbes -= 1 }
         let path = ConnectedPathBox(label: targetIQN)
         // The unit named here only shapes a device that is discarded; the
         // list and the probes run on the session.
@@ -236,18 +298,21 @@ public actor DaemonCore {
         flushPolicy: FlushPolicy = .writeThrough,
         binding: InterfaceBinding? = nil,
         claimingUnit: Bool = false,
+        owner: uid_t? = nil,
         validateConfiguration: @Sendable () async throws -> Void = {}
     ) async throws -> String {
+        guard sessions.count < Self.maxActiveSessions else { throw POSIXError(.EMFILE) }
         // A session that will carry a filesystem holds its unit for its whole
         // life (`claimedUnits`). Reserved before the first suspension, or a
         // second login could pass the check while this one is still connecting.
-        let key = UnitKey(targetIQN: targetIQN, lun: lun)
-        guard !removingUnits.contains(key) else { throw TargetRemovalError.beingRemoved }
-        unitUsers[key, default: 0] += 1
+        let key = UnitKey(host: host, port: port, targetIQN: targetIQN, lun: lun)
+        let scopedKey = ScopedUnitKey(owner: owner, key: key)
+        guard !isUnitBeingRemoved(key, for: owner) else { throw TargetRemovalError.beingRemoved }
+        unitUsers[scopedKey, default: 0] += 1
         var keptUser = false
-        defer { if !keptUser { unitUsers[key, default: 0] -= 1 } }
+        defer { if !keptUser { unitUsers[scopedKey, default: 0] -= 1 } }
         try await validateConfiguration()
-        let claim = claimingUnit ? UnitKey(targetIQN: targetIQN, lun: lun) : nil
+        let claim = claimingUnit ? key : nil
         if let claim { try await reserve(claim) }
         var registered = false
         defer { if let claim, !registered { claimedUnits[claim] = nil } }
@@ -328,7 +393,8 @@ public actor DaemonCore {
         let handle = "s\(handleCounter)"
         sessions[handle] = SessionEntry(session: session, device: device,
                                         targetIQN: targetIQN, lun: lun,
-                                        flushPolicy: durability, path: path, claim: claim)
+                                        flushPolicy: durability, path: path, claim: claim,
+                                        owner: owner, unitKey: key)
         if let claim { claimedUnits[claim] = handle }
         registered = true
         keptUser = true
@@ -445,8 +511,11 @@ public actor DaemonCore {
 
     public func logout(_ handle: String) async throws {
         guard let entry = sessions.removeValue(forKey: handle) else { return }
-        let key = UnitKey(targetIQN: entry.targetIQN, lun: entry.lun)
-        defer { unitUsers[key, default: 0] -= 1 }
+        let scopedKey = ScopedUnitKey(owner: entry.owner, key: entry.unitKey)
+        defer {
+            let next = unitUsers[scopedKey, default: 0] - 1
+            unitUsers[scopedKey] = next > 0 ? next : nil
+        }
         // Released once the session is down, not before: a relaxed flush
         // policy's last SYNCHRONIZE CACHE below still belongs to this holder.
         defer { if let claim = entry.claim, claimedUnits[claim] == handle { claimedUnits[claim] = nil } }
@@ -486,8 +555,8 @@ public actor DaemonCore {
         try await timed(handle, "write of \(data.count) B at \(offset)") {
             try await device.write(offset: offset, data: data)
         }
-        sessions[handle]?.writeGeneration += 1
-        sessions[handle]?.bytesWritten += UInt64(data.count)
+        sessions[handle]?.writeGeneration &+= 1
+        sessions[handle]?.bytesWritten &+= UInt64(data.count)
     }
 
     public func flush(_ handle: String) async throws {
@@ -556,10 +625,16 @@ public actor DaemonCore {
         return String(format: "%.1f", Double(seconds) * 1000 + Double(attoseconds) / 1e15)
     }
 
-    /// Every live session with everything the diagnostics pane needs.
-    public func sessionDetails() async -> [SessionInfo] {
+    /// Live sessions with everything the diagnostics pane needs. When `owner`
+    /// is provided (all XPC callers), returns only sessions belonging to that
+    /// account (plus unowned direct-caller sessions) so one account cannot
+    /// enumerate another account's targets or trigger wire probes on them.
+    public func sessionDetails(forOwner owner: uid_t? = nil) async -> [SessionInfo] {
         var out: [SessionInfo] = []
         for (handle, entry) in sessions {
+            if let owner, let sessionOwner = entry.owner, sessionOwner != owner {
+                continue
+            }
             // Deliberately tolerant: a wedged session is exactly when someone
             // opens this pane, so one unavailable field must not cost them the
             // rest of the row.

@@ -68,8 +68,8 @@ int main(int argc, char ** argv)
     uint32_t features = 0, bs = 0;
     uint64_t bc = 0;
     if (ioctl(fd, DKIOCGETFEATURES, &features) < 0) printf("  DKIOCGETFEATURES failed: %s\n", strerror(errno));
-    ioctl(fd, DKIOCGETBLOCKSIZE, &bs);
-    ioctl(fd, DKIOCGETBLOCKCOUNT, &bc);
+    if (ioctl(fd, DKIOCGETBLOCKSIZE, &bs) < 0) printf("  DKIOCGETBLOCKSIZE failed: %s\n", strerror(errno));
+    if (ioctl(fd, DKIOCGETBLOCKCOUNT, &bc) < 0) printf("  DKIOCGETBLOCKCOUNT failed: %s\n", strerror(errno));
     printf("  features = 0x%08x  [%s%s%s%s]\n", features,
            (features & DK_FEATURE_BARRIER)     ? "barrier "     : "",
            (features & DK_FEATURE_PRIORITY)    ? "priority "    : "",
@@ -89,6 +89,8 @@ int main(int argc, char ** argv)
                    w == (ssize_t)bs ? "ok       " : "FAIL     ", now_us() - t0);
             if (w != (ssize_t)bs) printf("      -> %s\n", strerror(errno));
             free(buf);
+        } else {
+            fprintf(stderr, "  posix_memalign(%u) failed (pre-flush)\n", bs);
         }
     }
 
@@ -115,6 +117,8 @@ int main(int argc, char ** argv)
                    w == (ssize_t)bs ? "ok       " : "FAIL     ", now_us() - t0);
             if (w != (ssize_t)bs) printf("      -> %s\n", strerror(errno));
             free(buf);
+        } else {
+            fprintf(stderr, "  posix_memalign(%u) failed (post-flush)\n", bs);
         }
     }
 
