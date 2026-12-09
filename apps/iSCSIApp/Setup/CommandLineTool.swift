@@ -1,13 +1,14 @@
 //
 //  CommandLineTool.swift
-//  Optional setup step: `iscsictl` on the PATH, by a link in /usr/local/bin.
+//  Optional setup step: `iscsictl` on the PATH, in /usr/local/bin.
 //
-//  A link and not a copy, because an update replaces the bundle at the same
-//  path: the link goes on pointing at the current tool with nothing to do,
-//  where a copy would go stale. A process started through it is still the
-//  signed tool, by its real path, and satisfies the daemon's requirement
-//  (26.7.2 VM, 2026-11-04). /usr/local/bin is already in /etc/paths, but it is
-//  root's, and a clean Mac does not have it, hence `mkdir -p`.
+//  Since 1.0.1 a root-owned copy, not a link into the bundle, which an account
+//  that can write the bundle could swap under `sudo iscsictl`. Up to 1.0.0 it
+//  was a link, and a link there is still recognized and removed. A copy has
+//  a cost the link did not: an update replaces the bundle, and the copy does
+//  not follow, so it no longer matches this app's tool. /usr/local/bin is
+//  already in /etc/paths, but it is root's, and a clean Mac does not have it.
+//  The scripts themselves are in `CommandLineLink`, where a test compiles them.
 //
 //  An administrator prompt and not a call into iscsid. The daemon could do this
 //  with no prompt, but then any account, administrator or not, could change a
@@ -65,7 +66,7 @@ final class CommandLineTool: SetupStep {
         // Off the main actor, like every subprocess the app waits on: this one
         // waits for a person to type a password.
         let outcome = await Task.detached {
-            Self.asAdministrator(Self.addScript, arguments: [tool, prompt])
+            Self.asAdministrator(CommandLineLink.installScript, arguments: [tool, prompt])
         }.value
         if case .failed(let why) = outcome {
             failure = String(localized: "The command could not be installed: \(why)")
@@ -111,58 +112,12 @@ final class CommandLineTool: SetupStep {
     nonisolated static func removeLink() async -> Outcome {
         let tool = Self.tool
         let prompt = String(localized: "iSCSI/NVMe/TCP Initiator wants to remove the iscsictl command from /usr/local/bin.")
-        return await Task.detached { asAdministrator(removeScript, arguments: [tool, prompt]) }.value
+        return await Task.detached { asAdministrator(CommandLineLink.removeScript, arguments: [tool, prompt]) }.value
     }
 
     // MARK: - Privileged commands
 
-    /// Installs a root-owned (`0755 root:wheel`) regular copy rather than a
-    /// symlink into the user-owned app bundle, eliminating cross-account / sudo
-    /// binary replacement. Verifies `/usr/local` and `/usr/local/bin` are not
-    /// symlinks and never replaces an existing entry.
-    private nonisolated static let addScript = """
-        on run argv
-            set src to quoted form of (item 1 of argv)
-            set cmd to "set -e; " ¬
-                & "if [ -L /usr/local ] || [ -L /usr/local/bin ]; then echo 'Refusing symlinked system directory' >&2; exit 1; fi; " ¬
-                & "if [ ! -d /usr/local/bin ]; then /bin/mkdir -p -m 0755 /usr/local/bin && /usr/sbin/chown root:wheel /usr/local/bin; fi; " ¬
-                & "if [ -e \(CommandLineLink.path) ] || [ -L \(CommandLineLink.path) ]; then echo '\(CommandLineLink.path) already exists' >&2; exit 1; fi; " ¬
-                & "if [ ! -f " & src & " ] || [ -L " & src & " ]; then echo 'Invalid source tool' >&2; exit 1; fi; " ¬
-                & "tmp=$(/usr/bin/mktemp /usr/local/bin/.iscsictl.XXXXXX); " ¬
-                & "trap '/bin/rm -f -- \"$tmp\"' EXIT; " ¬
-                & "/usr/bin/install -m 0755 -o root -g wheel " & src & " \"$tmp\"; " ¬
-                & "/bin/mv -n -- \"$tmp\" \(CommandLineLink.path); " ¬
-                & "if [ -e \"$tmp\" ]; then echo '\(CommandLineLink.path) appeared concurrently' >&2; exit 1; fi; " ¬
-                & "trap - EXIT"
-            do shell script cmd ¬
-                with prompt (item 2 of argv) ¬
-                with administrator privileges
-        end run
-        """
 
-    /// Re-verifies under root (closing the password-prompt TOCTOU window) that
-    /// `/usr/local` and `/usr/local/bin` are real directories and that
-    /// `/usr/local/bin/iscsictl` is either our legacy symlink or a regular file
-    /// matching our tool before removing it.
-    private nonisolated static let removeScript = """
-        on run argv
-            set src to quoted form of (item 1 of argv)
-            set cmd to "set -e; " ¬
-                & "if [ -L /usr/local ] || [ -L /usr/local/bin ]; then echo 'Refusing symlinked system directory' >&2; exit 1; fi; " ¬
-                & "if [ -L \(CommandLineLink.path) ]; then " ¬
-                & "  dest=$(/usr/bin/readlink \(CommandLineLink.path)); " ¬
-                & "  [ \"$dest\" = " & src & " ] || { echo '\(CommandLineLink.path) no longer points to this app' >&2; exit 1; }; " ¬
-                & "elif [ -f \(CommandLineLink.path) ]; then " ¬
-                & "  /usr/bin/cmp -s \(CommandLineLink.path) " & src & " || { echo '\(CommandLineLink.path) does not match this app' >&2; exit 1; }; " ¬
-                & "else " ¬
-                & "  echo '\(CommandLineLink.path) is not installed by this app' >&2; exit 1; " ¬
-                & "fi; " ¬
-                & "/bin/rm -- \(CommandLineLink.path)"
-            do shell script cmd ¬
-                with prompt (item 2 of argv) ¬
-                with administrator privileges
-        end run
-        """
 
     private nonisolated static func asAdministrator(
         _ script: String, arguments: [String] = []

@@ -204,14 +204,18 @@ every DMG on the Releases page. They expire in 2044, so nothing needs rotating
 on a schedule.
 
 What does invalidate them is changing entitlements. Xcode re-mints on the next
-local build; copy the fresh ones back out of the built app and commit them:
+local build; copy the fresh one back out of the built app and commit it:
 
 ```sh
-cp "build/export/iSCSI Initiator.app/Contents/embedded.provisionprofile" \
-   packaging/profiles/me.herko.iSCSIInitiator.provisionprofile
 cp "build/export/iSCSI Initiator.app/Contents/Extensions/iSCSIFSExtension.appex/Contents/embedded.provisionprofile" \
    packaging/profiles/me.herko.iSCSIInitiator.fsext.provisionprofile
 ```
+
+Since 1.0.1 the app itself carries no profile: dropping the unused
+`system-extension.install` entitlement left it nothing a profile authorizes.
+`packaging/profiles/me.herko.iSCSIInitiator.provisionprofile` is still
+committed because `release.yml` installs exactly two profiles and checks the
+count.
 
 Get this wrong and the app builds, signs, notarizes and ships with a filesystem
 extension macOS will not load.

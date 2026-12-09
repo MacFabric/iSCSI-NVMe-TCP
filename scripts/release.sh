@@ -456,10 +456,15 @@ It would accept a connection from any process on the machine. Archive Release."
 fi
 echo "  ok  iscsid has no DEBUG authorization bypass"
 
+# launchd keeps the identifier of the first registered daemon in the job's
+# launch constraint, across updates. Every installed copy since 0.1 signs as
+# plain `iscsid`; a build that signs otherwise cannot launch its daemon after
+# an update until the Mac restarts (docs/daemon-registration.md).
 DAEMON_ID=$(codesign -dv "$APP/Contents/MacOS/iscsid" 2>&1 | sed -n 's/^Identifier=//p')
-[ "$DAEMON_ID" = "me.herko.iSCSIInitiator.iscsid" ] \
-    || die "iscsid signs as '$DAEMON_ID'. Check CREATE_INFOPLIST_SECTION_IN_BINARY
-in apps/project.yml: without an embedded Info.plist a tool signs as its file name."
+[ "$DAEMON_ID" = "iscsid" ] \
+    || die "iscsid signs as '$DAEMON_ID', not 'iscsid'. Remove any embedded Info.plist
+from the iscsid target in apps/project.yml: an updated daemon signed under a new
+identifier fails every launch with EX_CONFIG until the Mac restarts."
 echo "  ok  iscsid signs as $DAEMON_ID"
 
 CTL="$APP/Contents/MacOS/iscsictl"

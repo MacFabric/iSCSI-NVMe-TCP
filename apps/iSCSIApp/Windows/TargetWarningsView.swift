@@ -2,8 +2,8 @@
 //  TargetWarningsView.swift
 //  What a target's detail pane says needs attention: why it did not attach
 //  at login, a blank or unreadable disk, locked volumes, an "Attach at
-//  login" that will not happen, a target its server no longer lists, and
-//  credentials other than the server's.
+//  login" that will not happen, a target its server no longer lists, a CHAP
+//  user with no secret saved, and credentials other than the server's.
 //
 
 import AppKit
@@ -16,8 +16,19 @@ struct TargetWarningsView: View {
     @ObservedObject var model: AppModel
     let node: SidebarTree.TargetNode
     let server: SidebarTree.ServerNode
+    /// For the missing secret's Edit…, the same sheet the pane's own opens.
+    @Binding var sheet: MainWindow.Sheet?
     /// Use These Credentials asks before it replaces a saved secret.
     @State private var confirmingCredentials = false
+    /// Whether the daemon holds a CHAP secret, and for which target: an
+    /// answer about the target selected before is no answer. nil while not
+    /// asked, without a user, or when the daemon did not answer, none of
+    /// which is reason to warn.
+    @State private var secretAnswer: (targetID: String, hasSecret: Bool)?
+    private var secretIsMissing: Bool {
+        guard let record, let secretAnswer else { return false }
+        return secretAnswer.targetID == record.id && !secretAnswer.hasSecret
+    }
 
     private var record: TargetRecord? { node.record }
     private var row: AppModel.Row? {
@@ -50,8 +61,43 @@ struct TargetWarningsView: View {
                     message: String(localized: "It may have been removed or renamed on the storage device, or this Mac may no longer be allowed to see it."),
                     suggestion: String(localized: "Its settings stay here until you remove it."))
             }
+            if let record, secretIsMissing, Self.signsInWithCHAP(record) {
+                DetailWarning(
+                    title: String(localized: "No CHAP secret is saved"),
+                    message: String(localized: "“\(record.displayName)” signs in as “\(record.chapUser ?? "")”, but no secret is saved for it on this Mac, so attaching it will fail. Changing a target's address, port or name deletes its secret."),
+                    suggestion: String(localized: "Edit it and type the secret.")
+                ) {
+                    Button(String(localized: "Edit…")) { sheet = .editTarget(record) }
+                        .disabled(row?.isBusy == true)
+                }
+            }
             if let record { credentialsOffer(record) }
         }
+        .task(id: SecretCheck(record: record, reads: model.targetListReads)) {
+            await checkSecret()
+        }
+    }
+
+    /// What the secret check reruns on: another record, an edit to this one,
+    /// or any read of the target list, which every save ends with.
+    private struct SecretCheck: Equatable {
+        let record: TargetRecord?
+        let reads: Int
+    }
+
+    private static func signsInWithCHAP(_ record: TargetRecord) -> Bool {
+        !record.isNVMe && !(record.chapUser ?? "").isEmpty
+    }
+
+    private func checkSecret() async {
+        guard let record, Self.signsInWithCHAP(record) else {
+            secretAnswer = nil
+            return
+        }
+        let id = record.id
+        guard let has = try? await DaemonConnection.hasCHAPSecret(targetID: id),
+              !Task.isCancelled else { return }
+        secretAnswer = (id, has)
     }
 
     /// Attached with nothing mounted. Blank — how every brand-new LUN looks

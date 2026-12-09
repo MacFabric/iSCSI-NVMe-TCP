@@ -38,7 +38,7 @@ struct TargetDetailView: View {
                 } else if let offered = node.offered {
                     offeredFacts(offered)
                 }
-                TargetWarningsView(model: model, node: node, server: server)
+                TargetWarningsView(model: model, node: node, server: server, sheet: $sheet)
                 if let session = row?.session {
                     DisclosureGroup(isExpanded: $showsConnection) {
                         TargetConnectionView(session: session, attachment: row?.attachment)
