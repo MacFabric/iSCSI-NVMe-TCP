@@ -213,7 +213,8 @@ final class ISCSIUnaryFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations
         } catch {
             let label = (resource as? FSGenericURLResource).map { redact($0.url) } ?? "resource"
             fsLog.error("loadResource failed for \(label, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            reply(nil, fs_errorForPOSIXError(EIO))
+            let url = (resource as? FSGenericURLResource)?.url
+            reply(nil, ISCSIError.nvmeMountTimeout(for: error as NSError, resource: url) ?? fs_errorForPOSIXError(EIO))
         }
     }
 

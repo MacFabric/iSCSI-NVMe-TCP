@@ -147,7 +147,8 @@ func unmountNamespace(_ path: String) throws {
 /// be retried, and makes it the message of the error thrown on failure.
 @discardableResult
 func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: Bool = false,
-                         quiet: Bool = false) throws -> Data {
+                         quiet: Bool = false, stderr: FileHandle = .standardError,
+                         diagnose: ((String) -> NamespaceError?)? = nil) throws -> Data {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = arguments
@@ -169,7 +170,12 @@ func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: B
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close(); try? FileManager.default.removeItem(at: file) }
     if captureOutput { process.standardOutput = handle }
-    if quiet { process.standardError = handle }
+    if quiet || diagnose != nil { process.standardError = handle }
+    // Keep mount's original stderr and status unless we recognize a target timeout.
+    var replay = diagnose != nil
+    defer {
+        if replay, let data = try? Data(contentsOf: file) { stderr.write(data) }
+    }
     try process.run()
     let deadline = Date().addingTimeInterval(60)
     while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
@@ -192,6 +198,11 @@ func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: B
     }
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
+        if let diagnose, let data = try? Data(contentsOf: file),
+           let error = diagnose(String(decoding: data, as: UTF8.self)) {
+            replay = false
+            throw error
+        }
         let said = quiet ? String(decoding: (try? Data(contentsOf: file)) ?? Data(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines) : ""
         throw NamespaceError(said.isEmpty ? "\(path) failed with status \(process.terminationStatus)." : said)
