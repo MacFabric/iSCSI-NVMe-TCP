@@ -123,7 +123,7 @@ func namespaceDevice(image: String) throws -> String? {
 
 func detachNamespaceDevice(image: String) throws {
     guard let disk = try namespaceDevice(image: image) else { return }
-    do { try runNamespaceCommand("/usr/bin/hdiutil", ["detach", disk]) }
+    do { try runNamespaceCommand("/usr/bin/hdiutil", ["detach", disk], output: .hdiutil(.detach)) }
     catch { if try namespaceDevice(image: image) != nil { throw error } }
 }
 
@@ -143,11 +143,30 @@ func unmountNamespace(_ path: String) throws {
     }
 }
 
+enum HdiutilDeprecation: String {
+    case attach = "hdiutil: WARNING: 'hdiutil attach -nomount ...' is deprecated. Please use 'diskutil image attach --noMount ...' instead."
+    case detach = "hdiutil: WARNING: 'hdiutil detach ...' is deprecated. Please use 'diskutil eject ...' instead."
+
+    // Match a whole line without decoding or normalizing other diagnostics.
+    func filteredStderr(_ data: Data) -> Data {
+        let warning = Data(rawValue.utf8)
+        var result = Data()
+        var remaining = data[...]
+        while !remaining.isEmpty {
+            let line = remaining.prefix { $0 != 0x0a }
+            let bytes = remaining.prefix(line.count + 1)
+            if line != warning { result.append(bytes) }
+            remaining = remaining.dropFirst(bytes.count)
+        }
+        return result
+    }
+}
+
 enum NamespaceCommandOutput {
     case inherit
     case captureStdout
     case quiet  // Use stderr as the error message on failure.
-    case discardStdoutAndForwardStderr((Data) -> Void)
+    case hdiutil(HdiutilDeprecation, stderr: FileHandle = .standardError)
 }
 
 @discardableResult
@@ -177,15 +196,15 @@ func runNamespaceCommand(_ path: String, _ arguments: [String],
     case .inherit: break
     case .captureStdout: process.standardOutput = handle
     case .quiet: process.standardError = handle
-    case .discardStdoutAndForwardStderr:
-        process.standardOutput = FileHandle.nullDevice
+    case let .hdiutil(operation, _):
+        if operation == .attach { process.standardOutput = FileHandle.nullDevice }
         process.standardError = handle
     }
     // Forward diagnostics on failure and timeout as well as success.
     defer {
-        if case let .discardStdoutAndForwardStderr(forward) = output,
+        if case let .hdiutil(operation, stderr) = output,
            let data = try? Data(contentsOf: file) {
-            forward(data)
+            stderr.write(operation.filteredStderr(data))
         }
     }
     try process.run()
