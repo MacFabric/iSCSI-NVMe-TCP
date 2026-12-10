@@ -60,6 +60,8 @@ public enum ISCSIError {
     /// cases where the mapping below is not specific enough to be useful.
     public static let underlyingKey = "me.herko.iSCSIInitiator.Underlying"
 
+    public static let nvmeConnectTimeout = "Connection to NVMe target timed out"
+
     /// Who a login presented itself as — what a target's access list judges.
     public struct LoginIdentity: Sendable, Equatable {
         public var initiatorName: String
