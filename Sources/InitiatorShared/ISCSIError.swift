@@ -60,7 +60,20 @@ public enum ISCSIError {
     /// cases where the mapping below is not specific enough to be useful.
     public static let underlyingKey = "me.herko.iSCSIInitiator.Underlying"
 
+    /// mount -F prints the localized description, but does not expose the
+    /// NSError or distinguish individual load failures in its exit status.
     public static let nvmeConnectTimeout = "Connection to NVMe target timed out"
+
+    public static func nvmeMountTimeout(for error: NSError, resource: URL?) -> NSError? {
+        // cannotConnect also covers refused connections and unavailable interfaces.
+        guard let resource, resource.scheme?.lowercased() == "nvme",
+              case let .daemon(_, _, target, _) = MountResourceURL.parse(resource), IQN.isNQN(target),
+              error.domain == domain, error.code == Code.cannotConnect.rawValue,
+              error.userInfo[underlyingKey] as? String == String(describing: DeadlineError.timedOut)
+        else { return nil }
+        return NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT),
+                       userInfo: [NSLocalizedDescriptionKey: nvmeConnectTimeout])
+    }
 
     /// Who a login presented itself as — what a target's access list judges.
     public struct LoginIdentity: Sendable, Equatable {
