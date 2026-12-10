@@ -111,7 +111,7 @@ func namespaceMounts() throws -> [MountTableEntry] {
 }
 
 func namespaceImages() throws -> [[String: Any]] {
-    let data = try runNamespaceCommand("/usr/bin/hdiutil", ["info", "-plist"], captureOutput: true)
+    let data = try runNamespaceCommand("/usr/bin/hdiutil", ["info", "-plist"], output: .captureStdout)
     guard let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
           let images = plist["images"] as? [[String: Any]] else { throw NamespaceError("Cannot read image list.") }
     return images
@@ -134,7 +134,7 @@ func unmountNamespace(_ path: String) throws {
     let deadline = Date().addingTimeInterval(30)
     while true {
         guard try namespaceMounts().contains(where: { $0.on == path }) else { return }
-        do { try runNamespaceCommand("/sbin/umount", [path], quiet: true); return }
+        do { try runNamespaceCommand("/sbin/umount", [path], output: .quiet); return }
         catch {
             if try !namespaceMounts().contains(where: { $0.on == path }) { return }
             if Date() >= deadline { throw error }
@@ -143,11 +143,16 @@ func unmountNamespace(_ path: String) throws {
     }
 }
 
-/// `quiet` keeps the child's stderr off the terminal, for a command that may
-/// be retried, and makes it the message of the error thrown on failure.
+enum NamespaceCommandOutput {
+    case inherit
+    case captureStdout
+    case quiet  // Use stderr as the error message on failure.
+    case discardStdoutAndForwardStderr((Data) -> Void)
+}
+
 @discardableResult
-func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: Bool = false,
-                         quiet: Bool = false) throws -> Data {
+func runNamespaceCommand(_ path: String, _ arguments: [String],
+                         output: NamespaceCommandOutput = .inherit) throws -> Data {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = arguments
@@ -168,8 +173,21 @@ func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: B
     }
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close(); try? FileManager.default.removeItem(at: file) }
-    if captureOutput { process.standardOutput = handle }
-    if quiet { process.standardError = handle }
+    switch output {
+    case .inherit: break
+    case .captureStdout: process.standardOutput = handle
+    case .quiet: process.standardError = handle
+    case .discardStdoutAndForwardStderr:
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = handle
+    }
+    // Forward diagnostics on failure and timeout as well as success.
+    defer {
+        if case let .discardStdoutAndForwardStderr(forward) = output,
+           let data = try? Data(contentsOf: file) {
+            forward(data)
+        }
+    }
     try process.run()
     let deadline = Date().addingTimeInterval(60)
     while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
@@ -192,9 +210,13 @@ func runNamespaceCommand(_ path: String, _ arguments: [String], captureOutput: B
     }
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
-        let said = quiet ? String(decoding: (try? Data(contentsOf: file)) ?? Data(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        var said = ""
+        if case .quiet = output {
+            said = String(decoding: (try? Data(contentsOf: file)) ?? Data(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         throw NamespaceError(said.isEmpty ? "\(path) failed with status \(process.terminationStatus)." : said)
     }
-    return !captureOutput ? Data() : try Data(contentsOf: file)
+    if case .captureStdout = output { return try Data(contentsOf: file) }
+    return Data()
 }

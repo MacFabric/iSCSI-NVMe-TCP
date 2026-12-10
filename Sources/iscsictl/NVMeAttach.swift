@@ -63,7 +63,10 @@ struct NVMeAttach: ParsableCommand {
             if let block = PartitionTableProbe.attachBlockSize(prefix: prefix, lunBlockSize: size) {
                 args += ["-blocksize", String(block)]
             }
-            _ = try runNamespaceCommand("/usr/bin/hdiutil", args + [image.path], captureOutput: true)
+            try runNamespaceCommand("/usr/bin/hdiutil", args + [image.path],
+                                    output: .discardStdoutAndForwardStderr { data in
+                FileHandle.standardError.write(Self.filteredAttachStderr(data))
+            })
             guard let disk = try namespaceDevice(image: imagePath) else {
                 throw NamespaceError("Attachment completed without a whole-disk device.")
             }
@@ -90,5 +93,19 @@ struct NVMeAttach: ParsableCommand {
             }
             throw error
         }
+    }
+
+    // Match a whole line without decoding or normalizing other diagnostics.
+    static func filteredAttachStderr(_ data: Data) -> Data {
+        let warning = Data("hdiutil: WARNING: 'hdiutil attach -nomount ...' is deprecated. Please use 'diskutil image attach --noMount ...' instead.".utf8)
+        var result = Data()
+        var remaining = data[...]
+        while !remaining.isEmpty {
+            let line = remaining.prefix { $0 != 0x0a }
+            let bytes = remaining.prefix(line.count + 1)
+            if line != warning { result.append(bytes) }
+            remaining = remaining.dropFirst(bytes.count)
+        }
+        return result
     }
 }
