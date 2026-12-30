@@ -76,6 +76,30 @@ struct SidebarTreeTests {
         #expect(rows[0].offered == nil)
     }
 
+    // Issue #35: Synology DSM lists no CHAP target to a discovery that did
+    // not sign in, and has no discovery CHAP to sign in with.
+    @Test func anAttachedTargetMissingFromTheAnswerIsNotMarked() {
+        let disk = AttachmentSummary(tag: "x", targetID: "t1", title: "", device: "disk8")
+        let tree = Self.build(targets: [Self.record("t1")], state: .offered([]), attachments: [disk])
+        #expect(tree.sections[0].servers[0].targets[0].isNoLongerOffered == false)
+    }
+
+    @Test func aCHAPTargetMissingFromAnAnswerGivenWithoutSigningInIsNotMarked() {
+        var record = Self.record("t1")
+        record.chapUser = "mac"
+        let tree = Self.build(targets: [record], state: .offered([]))
+        #expect(tree.sections[0].servers[0].targets[0].isNoLongerOffered == false)
+    }
+
+    @Test func aCHAPTargetMissingFromAnAnswerGivenAfterSigningInIsMarked() {
+        var server = Self.server
+        server.chapUser = "mac"
+        var record = Self.record("t1")
+        record.chapUser = "mac"
+        let tree = Self.build(servers: [server], targets: [record], state: .offered([]))
+        #expect(tree.sections[0].servers[0].targets[0].isNoLongerOffered)
+    }
+
     @Test func twoLUNsOfOneTargetAreTwoRowsWithTheLUNInTheTitle() {
         let tree = Self.build(targets: [Self.record("t1", lun: 0), Self.record("t2", lun: 1)])
         #expect(tree.sections[0].servers[0].targets.map(\.title) == ["Photos — LUN 0", "Photos — LUN 1"])
