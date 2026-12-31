@@ -63,7 +63,7 @@ struct NVMeAttach: ParsableCommand {
             if let block = PartitionTableProbe.attachBlockSize(prefix: prefix, lunBlockSize: size) {
                 args += ["-blocksize", String(block)]
             }
-            _ = try runNamespaceCommand("/usr/bin/hdiutil", args + [image.path], captureOutput: true)
+            try runNamespaceCommand("/usr/bin/hdiutil", args + [image.path], output: .hdiutil(.attach))
             guard let disk = try namespaceDevice(image: imagePath) else {
                 throw NamespaceError("Attachment completed without a whole-disk device.")
             }
