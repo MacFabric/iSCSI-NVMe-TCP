@@ -174,9 +174,13 @@ public struct SidebarTree: Equatable, Sendable {
                 let match = offeredList.first { $0.targetIQN == record.targetIQN }
                 // Only from an answer: a server that could not be reached,
                 // or has not been asked, proves nothing.
-                let isGone = answer != nil && match == nil
                 let attachment = attachments.first { $0.targetID == record.id }
                 let attached = attachment?.device != nil
+                // Nor does an answer that could not have listed it: a server
+                // asked without signing in may hide a target that wants CHAP
+                // (Synology DSM does), and an attached disk is plainly there.
+                let hidden = (server.chapUser ?? "").isEmpty && !(record.chapUser ?? "").isEmpty
+                let isGone = answer != nil && match == nil && !attached && !hidden
                 return TargetNode(
                     id: .target(record.id), title: title, record: record, offered: match,
                     attachment: attachment, isAttached: attached, isNoLongerOffered: isGone,
