@@ -76,8 +76,7 @@ struct NVMeCacheBench: AsyncParsableCommand {
     }
 
     func run() async throws {
-        let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
-        try await controller.activate()
+        let controller = try await options.connect(subsystem: subsystem, nsid: nsid, logger: options.makeLogger())
         let device = NVMeBlockDevice(controller: controller, nsid: nsid)
         let (blockSize, blockCount) = try await device.readCapacity()
         let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)

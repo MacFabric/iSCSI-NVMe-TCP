@@ -100,7 +100,7 @@ let package = Package(
         ),
         .testTarget(
             name: "iscsictlTests",
-            dependencies: ["iscsictl", "InitiatorShared", iSCSIKit, NVMeMockTarget],
+            dependencies: ["iscsictl", "InitiatorShared", iSCSIKit, NVMeKit, NVMeMockTarget],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(

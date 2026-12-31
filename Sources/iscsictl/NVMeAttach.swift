@@ -52,7 +52,10 @@ struct NVMeAttach: ParsableCommand {
         }
         do {
             if !wasMounted {
-                try runNamespaceCommand("/sbin/mount", ["-F", "-t", "iSCSI", resource.absoluteString, volume.path])
+                let start = ContinuousClock.now
+                try runNamespaceCommand("/sbin/mount", ["-F", "-t", "iSCSI", resource.absoluteString, volume.path]) {
+                    Self.mountFailure($0, resource: resource, elapsed: start.duration(to: .now))
+                }
             }
             let file = try FileHandle(forReadingFrom: image)
             defer { try? file.close() }
@@ -90,5 +93,12 @@ struct NVMeAttach: ParsableCommand {
             }
             throw error
         }
+    }
+
+    static func mountFailure(_ stderr: String, resource: URL, elapsed: Duration) -> NamespaceError? {
+        guard resource.scheme?.lowercased() == "nvme", stderr.contains(ISCSIError.nvmeConnectTimeout),
+              case let .daemon(host, port, target, unit) = MountResourceURL.parse(resource), IQN.isNQN(target)
+        else { return nil }
+        return NVMeConnectionOperation.namespace(target, unit).timeout(host: host, port: port, elapsed: elapsed)
     }
 }

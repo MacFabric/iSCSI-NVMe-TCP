@@ -42,6 +42,29 @@ struct NVMeShowHostNQN: ParsableCommand {
     }
 }
 
+enum NVMeConnectionOperation {
+    case discovery
+    case namespace(String, UInt64)
+
+    func timeout(host: String, port: Int, elapsed: Duration) -> NamespaceError {
+        let address = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let seconds = elapsed.formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 1))
+            .locale(Locale(identifier: "en_US_POSIX")))
+        let target = "  Target:    \(address):\(port)"
+        switch self {
+        case .discovery:
+            return NamespaceError("NVMe discovery timed out after \(seconds).\n\(target)")
+        case let .namespace(subsystem, nsid):
+            return NamespaceError("""
+                \(ISCSIError.nvmeConnectTimeout) after \(seconds).
+                \(target)
+                  Subsystem: \(subsystem)
+                  NSID:      \(nsid)
+                """)
+        }
+    }
+}
+
 struct NVMeOptions: ParsableArguments {
     @Argument(help: "Subsystem host (IP or DNS name).")
     var host: String
@@ -116,14 +139,28 @@ struct NVMeOptions: ParsableArguments {
         #endif
     }
 
-    func controller(subsystem: String, logger: NVMeCLILogger, traceReads: Bool = false) throws -> NVMeController {
+    // Scope this to setup so later I/O failures retain their own diagnostics.
+    func duringConnection<T>(_ operation: NVMeConnectionOperation, _ body: () async throws -> T) async throws -> T {
+        let start = ContinuousClock.now
+        do { return try await body() }
+        catch DeadlineError.timedOut {
+            throw operation.timeout(host: host, port: Int(port), elapsed: start.duration(to: .now))
+        }
+    }
+
+    func connect(subsystem: String, nsid: UInt32, logger: NVMeCLILogger,
+                 traceReads: Bool = false, policy: SessionPolicy = SessionPolicy()) async throws -> NVMeController {
         var config = NVMeControllerConfig(host: try identity(), subsystemNQN: subsystem)
         config.requestDigests = !noDigests
         config.ioQueueCount = max(1, ioQueues)
         if traceReads, logger.level != nil {
             config.debugLog = { [host] message in logger.log("[\(host)] \(message)") }
         }
-        return NVMeController(config: config) { try await openTransport(logger: logger) }
+        let controller = NVMeController(config: config, policy: policy) { try await openTransport(logger: logger) }
+        try await duringConnection(.namespace(subsystem, UInt64(nsid))) {
+            try await controller.activate()
+        }
+        return controller
     }
 }
 
@@ -141,9 +178,11 @@ struct NVMeDiscover: AsyncParsableCommand {
         let host = try options.identity()
         let logger = options.makeLogger()
         logger.log("host NQN: \(host.nqn)")
-        let found = try await NVMeDiscovery.getLogPage(
-            transport: try await options.openTransport(logger: logger), host: host,
-            requestDigests: !options.noDigests)
+        let found = try await options.duringConnection(.discovery) {
+            try await NVMeDiscovery.getLogPage(
+                transport: try await options.openTransport(logger: logger), host: host,
+                requestDigests: !options.noDigests)
+        }
         if found.isEmpty {
             print("(no NVM subsystems advertised over TCP)")
         }
@@ -193,8 +232,7 @@ struct NVMeVerify: AsyncParsableCommand {
     func run() async throws {
         let host = try options.identity()
         print("host NQN: \(host.nqn)")
-        let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
-        try await controller.activate()
+        let controller = try await options.connect(subsystem: subsystem, nsid: nsid, logger: options.makeLogger())
         let pairs = await controller.displayPairs
         print("Connected. CNTLID=\(pairs["CNTLID"] ?? "?") model=\(pairs["Model"] ?? "?") "
               + "serial=\(pairs["Serial"] ?? "?") firmware=\(pairs["Firmware"] ?? "?")")
@@ -316,8 +354,7 @@ struct NVMeReadBench: AsyncParsableCommand {
                        + "megabytes=\(megabytes) offsetMB=\(offsetMB) chunk=\(chunk) "
                        + "queueDepth=\(queueDepth) maxTransfer=\(maxTransfer)")
         }
-        let controller = try options.controller(subsystem: subsystem, logger: logger, traceReads: true)
-        try await controller.activate()
+        let controller = try await options.connect(subsystem: subsystem, nsid: nsid, logger: logger, traceReads: true)
         let device = NVMeBlockDevice(controller: controller, nsid: nsid, maxTransferBytes: maxTransfer)
         let (blockSize, blockCount) = try await device.readCapacity()
         let capacity = try safeCapacityBytes(blockSize: blockSize, blockCount: blockCount)
@@ -423,8 +460,7 @@ struct NVMeWriteBench: AsyncParsableCommand {
         guard chunk > 0, maxTransfer > 0, megabytes > 0, offsetMB >= 0 else {
             throw ValidationError("--chunk, --max-transfer and --megabytes must be positive, and --offset-mb non-negative")
         }
-        let controller = try options.controller(subsystem: subsystem, logger: options.makeLogger())
-        try await controller.activate()
+        let controller = try await options.connect(subsystem: subsystem, nsid: nsid, logger: options.makeLogger())
         let device = NVMeBlockDevice(controller: controller, nsid: nsid,
                                      maxTransferBytes: maxTransfer, writeThrough: fua)
         let (blockSize, blockCount) = try await device.readCapacity()
