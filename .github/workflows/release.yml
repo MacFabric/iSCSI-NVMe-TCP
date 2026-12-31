@@ -62,12 +62,9 @@ jobs:
     environment: release
     permissions:
       contents: read
-    # GitHub's hosted Xcode 27 image (macOS 27, Apple silicon), unless the
-    # MAC_RUNNER variable names other labels, such as ["self-hosted","xcode-27"]
-    # for the organization's own runner. The same choice as ci.yml, so a
-    # release builds with what CI checked. That runner has one Xcode, and
-    # Xcode_27.2.app is an alias for it.
-    runs-on: ${{ fromJSON(vars.MAC_RUNNER || '"xcode-27"') }}
+    # GitHub's Xcode 27 image: macOS 27, Apple silicon. The same image and
+    # pinned Xcode as ci.yml, so a release builds with what CI checked.
+    runs-on: xcode-27
     # Two notary round trips, each usually a few minutes and occasionally much
     # longer when Apple is busy.
     timeout-minutes: 90
