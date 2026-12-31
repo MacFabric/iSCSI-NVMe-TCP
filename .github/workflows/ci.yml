@@ -28,7 +28,10 @@ jobs:
     # and does build there, but nothing ships to 15 — testing on it measures a
     # configuration no user has. Nothing in CI runs on macOS 26 any more; the
     # 26.x test VM is where 26 behaviour gets checked.
-    runs-on: xcode-27
+    # GitHub's hosted Xcode 27 image, unless the MAC_RUNNER variable names other
+    # labels, such as ["self-hosted","xcode-27"] for the organization's own
+    # runner. That runner has one Xcode, and Xcode_27.2.app is an alias for it.
+    runs-on: ${{ fromJSON(vars.MAC_RUNNER || '"xcode-27"') }}
     # Read-only like every job that runs repository code. The badge push
     # needs write, and has a job of its own below that builds nothing.
     steps:
@@ -146,7 +149,7 @@ jobs:
 
   hygiene:
     name: Project hygiene
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.MAC_RUNNER || '"xcode-27"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -239,7 +242,7 @@ jobs:
     # and against the 27 SDK the compiler is what enforces that. The step
     # below fails the job outright if the image ever hands it another SDK,
     # rather than letting that surface deep in the extension.
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(vars.MAC_RUNNER || '"xcode-27"') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
